@@ -15,6 +15,7 @@ public static class MapArchives {
         if (string.IsNullOrWhiteSpace(outputDirectory)) throw new ArgumentException("地图输出目录为空", nameof(outputDirectory));
         string root = Path.GetFullPath(outputDirectory);
         Directory.CreateDirectory(root);
+        if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("地图输出目录是符号链接：" + root);
         using FileRandomAccessSource source = new(archivePath);
         using ZipPackageReader zip = new(source, ownsSource: false);
         HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
