@@ -218,6 +218,7 @@
     <Compile Include="Modules\Minecraft\ModJava.vb" />
     <Compile Include="Modules\Resource\LocalResourceLoaders.vb" />
     <Compile Include="Modules\Minecraft\ModModpack.vb" />
+    <Compile Include="Modules\Minecraft\ModPackUpdate.vb" />
     <Compile Include="Modules\ThirdParty\DragHelper.vb" />
     <Compile Include="My Project\Resources.Designer.vb">
       <AutoGen>True</AutoGen>
@@ -312,6 +313,9 @@
     </Compile>
     <Compile Include="Pages\PageInstance\PageInstanceExport.xaml.vb">
       <DependentUpon>PageInstanceExport.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="Pages\PageInstance\PageInstanceUpdate.xaml.vb">
+      <DependentUpon>PageInstanceUpdate.xaml</DependentUpon>
     </Compile>
     <Compile Include="Pages\PageInstance\PageInstanceLeft.xaml.vb">
       <DependentUpon>PageInstanceLeft.xaml</DependentUpon>
@@ -573,6 +577,10 @@
       <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="Pages\PageInstance\PageInstanceExport.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="Pages\PageInstance\PageInstanceUpdate.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
@@ -890,6 +898,10 @@
   <ItemGroup>
     <None Include="Resources\Imazen.WebP.dll" />
     <None Include="Resources\libwebp64.dll" />
+    <None Include="Resources\libzstd64.dll" />
+    <None Include="Resources\libzstd32.dll" />
+    <None Include="Resources\zlib1_64.dll" />
+    <None Include="Resources\zlib1_32.dll" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Resources\CacheCow.Client.FileStore.dll" />

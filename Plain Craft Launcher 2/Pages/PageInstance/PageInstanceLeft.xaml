@@ -39,5 +39,7 @@
                 </x:Array>
             </local:MyListItem.Buttons>
         </local:MyListItem>
+        <local:MyListItem x:Name="ItemUpdate" IsScaleAnimationEnabled="False" Type="RadioBox" Tag="6" MinPaddingRight="35" Height="36" VerticalAlignment="Top" Title="更新"
+                          Logo="M11 2h2v10h4l-5 5-5-5h4z M4 19h16v2H4z" />
     </StackPanel>
 </local:MyPageLeft>

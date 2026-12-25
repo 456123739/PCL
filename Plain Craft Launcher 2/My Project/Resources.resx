@@ -172,4 +172,16 @@
   <data name="Transformer" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\transformer.jar;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </data>
+  <data name="libzstd64" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\libzstd64.dll;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="libzstd32" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\libzstd32.dll;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="zlib1_64" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\zlib1_64.dll;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="zlib1_32" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\zlib1_32.dll;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
 </root>

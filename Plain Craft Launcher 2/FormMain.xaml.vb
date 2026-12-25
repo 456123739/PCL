@@ -1061,6 +1061,29 @@ Public Class FormMain
             End If
             '安装 Mod
             If PageInstanceMod.InstallMods(PathList) Then Return
+            '整合包增量更新：更新页内的 zip/mrpack，以及任意页面拖入的 .eapack
+            If Extension = "eapack" OrElse Extension = "zip" OrElse Extension = "mrpack" Then
+                Dim IsUpdatePage As Boolean = False
+                Dim UpdateTarget As McInstance = Nothing
+                RunInUiWait(
+                Sub()
+                    IsUpdatePage = FrmMain.PageCurrent = FormMain.PageType.InstanceSetup AndAlso
+                                   FrmMain.PageCurrentSub = FormMain.PageSubType.InstanceUpdate
+                    If IsUpdatePage Then
+                        UpdateTarget = PageInstanceLeft.Instance
+                    Else
+                        UpdateTarget = McInstanceSelected
+                    End If
+                End Sub)
+                If Extension = "eapack" OrElse IsUpdatePage Then
+                    If UpdateTarget Is Nothing Then
+                        Hint("请先选择一个 Minecraft 版本，再拖入更新包！", HintType.Red)
+                    Else
+                        RunInUi(Sub() ModPackUpdate.SubmitLocal(UpdateTarget, FilePath))
+                    End If
+                    Return
+                End If
+            End If
             '安装整合包
             If {"zip", "rar", "mrpack"}.Any(Function(t) t = Extension) Then '部分压缩包是 zip 格式但后缀为 rar，总之试一试
                 Hint("正在读取压缩包……")
@@ -1238,6 +1261,10 @@ Public Class FormMain
         InstanceMod = 3
         InstanceModDisabled = 4
         InstanceExport = 5
+        ''' <summary>
+        ''' 实例整合包增量更新。数值必须与左侧栏下标一致。
+        ''' </summary>
+        InstanceUpdate = 6
     End Enum
     ''' <summary>
     ''' 获取次级页面的名称。若并非次级页面则返回空字符串，故可以以此判断是否为次级页面。

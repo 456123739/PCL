@@ -81,27 +81,12 @@ Public Class PageResource
         '不知道从 Initialized 改成 Loaded 会不会有问题，但用 Initialized 会导致初始的筛选器修改被覆盖回默认值
         If TargetInstance IsNot Nothing Then
             '设置目标
-            ResetFilter() '重置筛选器
-            TextSearchVersion.Text = TargetInstance.Version.VanillaName
-            Dim GetTargetItemByName =
-            Function(Name As String) As MyComboBoxItem
-                For Each Item As MyComboBoxItem In ComboSearchLoader.Items
-                    If Item.Content = Name Then Return Item
-                Next
-                Return ComboSearchLoader.Items(0)
-            End Function
-            If TargetInstance.Version.ModLoaders.HasFlagF(ModLoaders.Forge) Then
-                ComboSearchLoader.SelectedItem = GetTargetItemByName("Forge")
-            ElseIf TargetInstance.Version.ModLoaders.HasFlagF(ModLoaders.Fabric) Then
-                ComboSearchLoader.SelectedItem = GetTargetItemByName("Fabric")
-            ElseIf TargetInstance.Version.ModLoaders.HasFlagF(ModLoaders.NeoForge) Then
-                ComboSearchLoader.SelectedItem = GetTargetItemByName("NeoForge")
-            End If
-            TargetInstance = Nothing
+            ApplyTargetToFilters(TargetInstance)
             If TargetName IsNot Nothing Then
                 TextSearchName.Text = TargetName
                 TargetName = Nothing
             End If
+            TargetInstance = Nothing
             '如果已经完成请求，则重新开始
             If IsFirstLoaded Then StartNewSearch()
             ScrollToHome()
@@ -261,6 +246,40 @@ Public Class PageResource
     '安装已有整合包按钮
     Private Sub BtnSearchInstallModPack_Click(sender As Object, e As EventArgs) Handles BtnSearchInstallModPack.Click
         ModpackInstall()
+    End Sub
+
+    ''' <summary>
+    ''' 将筛选器设置为当前实例的 MC 版本与加载器。可在页面已经加载后由更新流程直接调用。
+    ''' </summary>
+    Public Sub ApplyTargetInstance(Instance As McInstance)
+        If Instance Is Nothing Then Return
+        If Not IsLoaded Then
+            TargetInstance = Instance
+            Return
+        End If
+        ApplyTargetToFilters(Instance)
+        TargetName = Nothing
+        StartNewSearch()
+        ScrollToHome()
+    End Sub
+
+    Private Sub ApplyTargetToFilters(Instance As McInstance)
+        ResetFilter() '重置筛选器
+        TextSearchVersion.Text = Instance.Version.VanillaName
+        Dim GetTargetItemByName =
+        Function(Name As String) As MyComboBoxItem
+            For Each Item As MyComboBoxItem In ComboSearchLoader.Items
+                If Item.Content = Name Then Return Item
+            Next
+            Return ComboSearchLoader.Items(0)
+        End Function
+        If Instance.Version.ModLoaders.HasFlagF(ModLoaders.Forge) Then
+            ComboSearchLoader.SelectedItem = GetTargetItemByName("Forge")
+        ElseIf Instance.Version.ModLoaders.HasFlagF(ModLoaders.Fabric) Then
+            ComboSearchLoader.SelectedItem = GetTargetItemByName("Fabric")
+        ElseIf Instance.Version.ModLoaders.HasFlagF(ModLoaders.NeoForge) Then
+            ComboSearchLoader.SelectedItem = GetTargetItemByName("NeoForge")
+        End If
     End Sub
 
 End Class

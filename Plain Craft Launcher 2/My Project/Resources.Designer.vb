@@ -229,5 +229,45 @@ Namespace My.Resources
                 Return CType(obj,Byte())
             End Get
         End Property
+        '''<summary>
+        '''  查找 System.Byte[] 类型的本地化资源。
+        '''</summary>
+        Friend ReadOnly Property libzstd64() As Byte()
+            Get
+                Dim obj As Object = ResourceManager.GetObject("libzstd64", resourceCulture)
+                Return CType(obj,Byte())
+            End Get
+        End Property
+
+        '''<summary>
+        '''  查找 System.Byte[] 类型的本地化资源。
+        '''</summary>
+        Friend ReadOnly Property libzstd32() As Byte()
+            Get
+                Dim obj As Object = ResourceManager.GetObject("libzstd32", resourceCulture)
+                Return CType(obj,Byte())
+            End Get
+        End Property
+
+        '''<summary>
+        '''  查找 System.Byte[] 类型的本地化资源。
+        '''</summary>
+        Friend ReadOnly Property zlib1_64() As Byte()
+            Get
+                Dim obj As Object = ResourceManager.GetObject("zlib1_64", resourceCulture)
+                Return CType(obj,Byte())
+            End Get
+        End Property
+
+        '''<summary>
+        '''  查找 System.Byte[] 类型的本地化资源。
+        '''</summary>
+        Friend ReadOnly Property zlib1_32() As Byte()
+            Get
+                Dim obj As Object = ResourceManager.GetObject("zlib1_32", resourceCulture)
+                Return CType(obj,Byte())
+            End Get
+        End Property
+
     End Module
 End Namespace

@@ -1,0 +1,633 @@
+Imports PCLCS.IncrementalUpdate
+
+Public Class PageInstanceUpdate
+    Implements IRefreshable
+
+    Private ReadOnly _pendingDisposals As New List(Of UpdateSession)
+    Private ReadOnly _pendingThreads As New List(Of Thread)
+    Private AnalyzeLoader As LoaderTask(Of UpdateRequest, UpdateSession)
+    Private BuildLoader As LoaderTask(Of PlanBuildInput, UpdatePlan)
+    Private _session As UpdateSession
+    Private _request As UpdateRequest
+    Private _successMessage As String
+    Private _updatingPolicyUi As Boolean
+    Private _loadersReady As Boolean
+
+    Private Class PlanBuildInput
+        Public Session As UpdateSession
+        Public Policies As UpdatePolicySet
+    End Class
+
+    Private Sub PageInstanceUpdate_Initialized(sender As Object, e As EventArgs) Handles Me.Initialized
+        AnalyzeLoader = New LoaderTask(Of UpdateRequest, UpdateSession)("分析更新包", AddressOf AnalyzeWorker)
+        AddHandler AnalyzeLoader.OnStateChangedUi, AddressOf AnalyzeStateChanged
+        BuildLoader = New LoaderTask(Of PlanBuildInput, UpdatePlan)("重新计算更新计划", AddressOf BuildWorker)
+        AddHandler BuildLoader.OnStateChangedUi, AddressOf BuildStateChanged
+        _loadersReady = True
+        AddHandler Me.PageEnter, AddressOf PageEntered
+    End Sub
+
+    Private Sub PageInstanceUpdate_Loaded(sender As Object, e As EventArgs) Handles Me.Loaded
+        If Not _loadersReady Then Return
+        SyncCurrentInstance()
+        ActivatePending()
+        If _request Is Nothing AndAlso _session Is Nothing AndAlso CardLoading.Visibility <> Visibility.Visible Then ShowIdle()
+    End Sub
+
+    Private Sub PageEntered()
+        If Not _loadersReady Then Return
+        SyncCurrentInstance()
+        ActivatePending()
+        If _request IsNot Nothing AndAlso AnalyzeLoader.State <> LoadState.Loading AndAlso _session IsNot Nothing Then
+            ShowPlan(False)
+        ElseIf _request Is Nothing AndAlso _session Is Nothing AndAlso AnalyzeLoader.State <> LoadState.Loading Then
+            ShowIdle()
+        End If
+        TryDisposePendingSessions()
+    End Sub
+
+    ''' <summary>取回模块里预置的请求并开始分析。</summary>
+    Public Sub ActivatePending()
+        Dim Pending = ModPackUpdate.TakePending()
+        If Pending Is Nothing Then Return
+        If PageInstanceLeft.Instance Is Nothing OrElse
+           Not PathUtils.IsSame(Pending.Instance.PathVersion, PageInstanceLeft.Instance.PathVersion) Then
+            Hint("目标版本已切换，已取消这次更新包选择。", HintType.Yellow)
+            Return
+        End If
+        StartAnalysis(Pending)
+    End Sub
+
+    Public Sub OnUpdateSuccess(NewInstance As McInstance, Report As ApplyReport)
+        Dim Message As String
+        If Report Is Nothing Then
+            Message = $"{NewInstance.Name} 的整合包更新已完成。"
+        Else
+            Message = $"{NewInstance.Name} 的整合包更新已完成：新增 {Report.Added}，覆盖 {Report.Modified}，删除 {Report.Deleted}，跳过 {Report.Skipped}。"
+        End If
+        _successMessage = Message
+        _request = Nothing
+        If _session IsNot Nothing Then
+            DisposeSessionSafe(_session)
+            _session = Nothing
+        End If
+        ModPackUpdate.ClearPending()
+        If IsVisible Then ShowIdle()
+        Hint("整合包更新完成！", HintType.Green)
+    End Sub
+
+    Private Sub SyncCurrentInstance()
+        If PageInstanceLeft.Instance Is Nothing Then
+            If _session IsNot Nothing OrElse _request IsNot Nothing Then ClearSelection(False, False)
+            Return
+        End If
+        If _session IsNot Nothing AndAlso Not PathUtils.IsSame(_session.Instance.PathVersion, PageInstanceLeft.Instance.PathVersion) Then
+            ClearSelection(False, False)
+        ElseIf _request IsNot Nothing AndAlso Not PathUtils.IsSame(_request.Instance.PathVersion, PageInstanceLeft.Instance.PathVersion) Then
+            ClearSelection(False, False)
+        End If
+    End Sub
+
+    Private Sub StartAnalysis(Request As UpdateRequest)
+        If Request Is Nothing Then Return
+        _successMessage = ""
+        If _session IsNot Nothing Then
+            DisposeSessionSafe(_session)
+            _session = Nothing
+        End If
+        _request = Request
+        PanPlan.Visibility = Visibility.Collapsed
+        CardLoading.Visibility = Visibility.Visible
+        LoadAnalyzing.Text = If(Request.IsOnline, "正在读取在线更新包并比较差异", "正在读取更新包并比较差异")
+        HintStatus.Visibility = Visibility.Collapsed
+        BtnClearSelection.Visibility = Visibility.Visible
+        AnalyzeLoader.Start(Request, IsForceRestart:=True)
+    End Sub
+
+    Private Sub AnalyzeWorker(Task As LoaderTask(Of UpdateRequest, UpdateSession))
+        Dim Result As UpdateSession = Nothing
+        Try
+            Result = ModPackUpdate.Analyze(Task.Input, Task.CreateCancellationToken(),
+                Sub(P) Task.Progress = P)
+            If Task.IsCanceled Then
+                Result?.Dispose()
+                Return
+            End If
+            Task.Output = Result
+        Catch
+            Result?.Dispose()
+            Throw
+        End Try
+    End Sub
+
+    Private Sub AnalyzeStateChanged(Loader As LoaderBase, NewState As LoadState, OldState As LoadState)
+        Dim Task = CType(Loader, LoaderTask(Of UpdateRequest, UpdateSession))
+        Select Case NewState
+            Case LoadState.Loading
+                If Task.Input Is _request Then
+                    PanPlan.Visibility = Visibility.Collapsed
+                    CardLoading.Visibility = Visibility.Visible
+                    HintStatus.Visibility = Visibility.Collapsed
+                End If
+            Case LoadState.Finished
+                If Task.Input IsNot _request Then
+                    Task.Output?.Dispose()
+                    Return
+                End If
+                CardLoading.Visibility = Visibility.Collapsed
+                If Task.Output Is Nothing Then
+                    ShowError("分析更新包没有返回结果。")
+                    Return
+                End If
+                _session = Task.Output
+                _request = _session.Request
+                ShowPlan(True)
+            Case LoadState.Failed
+                If Task.Input IsNot _request Then Return
+                CardLoading.Visibility = Visibility.Collapsed
+                PanPlan.Visibility = Visibility.Collapsed
+                ShowError("分析更新包失败：" & If(Task.Error Is Nothing, "未知错误", Task.Error.GetDisplay(True)))
+            Case LoadState.Canceled
+                If Task.Input IsNot _request Then Return
+                CardLoading.Visibility = Visibility.Collapsed
+                If _session Is Nothing Then ShowIdle()
+        End Select
+        TryDisposePendingSessions()
+    End Sub
+
+    Private Sub BuildWorker(Task As LoaderTask(Of PlanBuildInput, UpdatePlan))
+        Dim Input = Task.Input
+        If Input Is Nothing OrElse Input.Session Is Nothing Then Return
+        Task.Output = ModPackUpdate.BuildPlan(Input.Session, Input.Policies, Task.CreateCancellationToken(),
+            Sub(P) Task.Progress = P)
+    End Sub
+
+    Private Sub BuildStateChanged(Loader As LoaderBase, NewState As LoadState, OldState As LoadState)
+        Dim Task = CType(Loader, LoaderTask(Of PlanBuildInput, UpdatePlan))
+        Dim Input = Task.Input
+        Dim IsCurrent = Input IsNot Nothing AndAlso Input.Session Is _session AndAlso _session IsNot Nothing
+        Select Case NewState
+            Case LoadState.Loading
+                If IsCurrent Then
+                    LabPlanStatus.Text = "正在按当前策略重新计算…"
+                    BtnApply.IsEnabled = False
+                End If
+            Case LoadState.Finished
+                If IsCurrent AndAlso Task.Output IsNot Nothing Then
+                    _session.Plan = Task.Output
+                    _session.Policies = Task.Output.Policies
+                    ShowPlan(False)
+                    LabPlanStatus.Text = "已按当前策略重新计算完成。"
+                End If
+            Case LoadState.Failed
+                If IsCurrent Then
+                    LabPlanStatus.Text = "策略重新计算失败：" & If(Task.Error Is Nothing, "未知错误", Task.Error.GetDisplay(True))
+                    BtnApply.IsEnabled = False
+                End If
+            Case LoadState.Canceled
+        End Select
+        TryDisposePendingSessions()
+    End Sub
+
+    Private Sub TryDisposePendingSessions()
+        If _pendingDisposals.Count = 0 Then Return
+        If BuildLoader IsNot Nothing AndAlso BuildLoader.State = LoadState.Loading Then Return
+        If _pendingThreads.Any(Function(T) T IsNot Nothing AndAlso T.IsAlive) Then Return
+        For Each Session In _pendingDisposals
+            Session.Dispose()
+        Next
+        _pendingDisposals.Clear()
+        _pendingThreads.Clear()
+    End Sub
+
+    Private Sub DisposeSessionSafe(Session As UpdateSession)
+        If Session Is Nothing Then Return
+        If BuildLoader IsNot Nothing AndAlso BuildLoader.State = LoadState.Loading Then
+            _pendingDisposals.Add(Session)
+            Dim OldThread = BuildLoader.LastRunningThread
+            BuildLoader.Cancel()
+            If OldThread IsNot Nothing Then _pendingThreads.Add(OldThread)
+            If OldThread IsNot Nothing AndAlso OldThread.IsAlive Then
+                RunInNewThread(Sub()
+                    Try
+                        OldThread.Join()
+                    Catch
+                    End Try
+                    RunInUi(Sub() TryDisposePendingSessions())
+                End Sub, "等待更新计划任务结束")
+            Else
+                TryDisposePendingSessions()
+            End If
+        Else
+            Session.Dispose()
+        End If
+    End Sub
+
+    Private Sub ClearSelection(Optional ShowHint As Boolean = True, Optional ClearPendingRequest As Boolean = True)
+        If ClearPendingRequest Then ModPackUpdate.ClearPending()
+        _request = Nothing
+        _successMessage = ""
+        If AnalyzeLoader IsNot Nothing AndAlso AnalyzeLoader.State = LoadState.Loading Then AnalyzeLoader.Cancel()
+        If _session IsNot Nothing Then
+            DisposeSessionSafe(_session)
+            _session = Nothing
+        End If
+        PanPlan.Visibility = Visibility.Collapsed
+        CardLoading.Visibility = Visibility.Collapsed
+        ShowIdle()
+        If ShowHint Then Hint("已清除更新包选择。", HintType.Blue)
+    End Sub
+
+    Public Sub Refresh() Implements IRefreshable.Refresh
+        SyncCurrentInstance()
+        If _request IsNot Nothing Then
+            StartAnalysis(_request)
+        ElseIf _session IsNot Nothing Then
+            StartPolicyRebuild()
+        Else
+            ShowIdle()
+        End If
+    End Sub
+
+    '================ 界面 ================
+
+    Private Sub ShowIdle()
+        PanPlan.Visibility = Visibility.Collapsed
+        CardLoading.Visibility = Visibility.Collapsed
+        BtnClearSelection.Visibility = Visibility.Collapsed
+        BtnSelectFile.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
+        BtnOnline.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
+        LabInstance.Text = If(PageInstanceLeft.Instance Is Nothing, "尚未选择版本", "当前版本：" & PageInstanceLeft.Instance.Name)
+        If Not String.IsNullOrEmpty(_successMessage) Then
+            SetStatus(_successMessage, MyHint.Themes.Blue, True)
+        Else
+            HintStatus.Visibility = Visibility.Collapsed
+        End If
+    End Sub
+
+    Private Sub ShowError(Message As String)
+        PanPlan.Visibility = Visibility.Collapsed
+        CardLoading.Visibility = Visibility.Collapsed
+        BtnClearSelection.Visibility = Visibility.Visible
+        SetStatus(Message, MyHint.Themes.Red, True)
+    End Sub
+
+    Private Sub SetStatus(Message As String, Theme As MyHint.Themes, Visible As Boolean)
+        HintStatus.Text = Message
+        HintStatus.Theme = Theme
+        HintStatus.Visibility = If(Visible, Visibility.Visible, Visibility.Collapsed)
+    End Sub
+
+    Private Sub ShowPlan(ScrollToTop As Boolean)
+        If _session Is Nothing OrElse _session.Plan Is Nothing Then Return
+        Dim Session = _session
+        Dim Plan = Session.Plan
+        Dim Instance = Session.Instance
+        Dim Info = Session.Package.Info
+
+        CardLoading.Visibility = Visibility.Collapsed
+        PanPlan.Visibility = Visibility.Visible
+        HintStatus.Visibility = Visibility.Collapsed
+        BtnClearSelection.Visibility = Visibility.Visible
+        BtnSelectFile.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
+        BtnOnline.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
+        LabInstance.Text = If(PageInstanceLeft.Instance Is Nothing, "当前版本：" & Instance.Name, "当前版本：" & PageInstanceLeft.Instance.Name)
+
+        LabPackageTitle.Text = (If(String.IsNullOrEmpty(Info.DisplayName), "整合包更新", Info.DisplayName) & " " & If(String.IsNullOrEmpty(Info.Version), "", Info.Version)).Trim()
+        Dim SourceName = If(String.IsNullOrEmpty(Info.SourcePlatform), "本地更新包", Info.SourcePlatform)
+        LabPackageMeta.Text = $"来源：{SourceName}    格式：{Session.Package.Format}    {Info.SourceFileName}"
+        If Info.Signed.HasValue AndAlso Info.Signed.Value Then
+            HintSignature.Theme = MyHint.Themes.Blue
+            HintSignature.Text = "完整性：更新包带有签名；应用前会校验全部内容，校验失败不会写入实例。"
+        Else
+            HintSignature.Theme = MyHint.Themes.Yellow
+            HintSignature.Text = "完整性：更新包未签名，只能校验文件哈希与压缩包 CRC，无法验证发布者身份。"
+        End If
+        HintSignature.Visibility = Visibility.Visible
+
+        Dim CurrentVersion = If(Instance.Version Is Nothing, "", Instance.Version.VanillaName)
+        If Not String.IsNullOrEmpty(Info.GameVersion) AndAlso Not String.IsNullOrEmpty(CurrentVersion) AndAlso
+           Not String.Equals(Info.GameVersion, "Unknown", StringComparison.OrdinalIgnoreCase) AndAlso
+           Not String.Equals(Info.GameVersion, CurrentVersion, StringComparison.OrdinalIgnoreCase) Then
+            HintVersion.Text = $"更新包面向 Minecraft {Info.GameVersion} {Info.Loader}，当前实例为 {CurrentVersion}。本功能只更新文件，不会切换游戏本体或加载器。"
+            HintVersion.Visibility = Visibility.Visible
+        Else
+            HintVersion.Visibility = Visibility.Collapsed
+        End If
+        If Not PathUtils.IsSame(Instance.PathIndie, Instance.PathVersion) Then
+            HintIsolation.Text = "当前版本未开启版本隔离，更新会修改共享的 Mod、配置与存档目录，可能影响其他版本。建议先在版本设置中开启版本隔离。"
+            HintIsolation.Visibility = Visibility.Visible
+        Else
+            HintIsolation.Visibility = Visibility.Collapsed
+        End If
+
+        LabSummary.Text = $"新增 {Plan.AddCount} · 覆盖 {Plan.ModifyCount} · 删除 {Plan.DeleteCount} · 不变 {Plan.UnchangedCount} · 跳过 {Plan.SkipCount}"
+        LabSize.Text = $"需要下载 {StringUtils.FormatByteSize(Plan.DownloadBytes)} · 包内读取 {StringUtils.FormatByteSize(Plan.PackageReadBytes)}"
+        LabPackageBytes.Text = $"预计写入 {StringUtils.FormatByteSize(Plan.WriteBytes)} · 预计删除 {StringUtils.FormatByteSize(Plan.DeleteBytes)}"
+        If Plan.Errors.Count > 0 Then
+            HintErrors.Text = "无法应用：" & String.Join("；", Plan.Errors.Take(3))
+            HintErrors.Visibility = Visibility.Visible
+        Else
+            HintErrors.Visibility = Visibility.Collapsed
+        End If
+
+        PanPlanWarnings.Children.Clear()
+        Dim ShownWarnings = 0
+        For Each Warning In Plan.Warnings
+            If ShownWarnings >= 6 Then Exit For
+            PanPlanWarnings.Children.Add(New MyHint With {
+                .Text = Warning,
+                .Theme = MyHint.Themes.Yellow,
+                .HasBorder = True,
+                .Margin = New Thickness(0, 4, 0, 0)
+            })
+            ShownWarnings += 1
+        Next
+        If Plan.Warnings.Count > ShownWarnings Then
+            PanPlanWarnings.Children.Add(New MyHint With {
+                .Text = $"另有 {Plan.Warnings.Count - ShownWarnings} 条提示，已在日志中记录。",
+                .Theme = MyHint.Themes.Yellow,
+                .HasBorder = True,
+                .Margin = New Thickness(0, 4, 0, 0)
+            })
+        End If
+
+        If String.IsNullOrEmpty(Info.Changelog) Then
+            CardChangelog.Visibility = Visibility.Collapsed
+        Else
+            CardChangelog.Visibility = Visibility.Visible
+            TextChangelog.Text = Info.Changelog
+        End If
+
+        BuildPolicyRows(Plan)
+        If Plan.Policies.PathStrategies.Count > 0 Then
+            HintPathStrategies.Text = $"另有 {Plan.Policies.PathStrategies.Count} 条逐文件/子目录策略（例如 options.txt 保留键位）按包内推荐自动应用，不在此逐条显示。"
+            HintPathStrategies.Visibility = Visibility.Visible
+        Else
+            HintPathStrategies.Visibility = Visibility.Collapsed
+        End If
+
+        BtnApply.IsEnabled = Plan.CanApply AndAlso (Plan.AddCount + Plan.ModifyCount + Plan.DeleteCount) > 0
+        If Plan.CanApply AndAlso (Plan.AddCount + Plan.ModifyCount + Plan.DeleteCount) = 0 Then
+            LabPlanStatus.Text = "当前已是最新内容，没有需要写入的文件。"
+        ElseIf Plan.Errors.Count > 0 Then
+            LabPlanStatus.Text = $"存在 {Plan.Errors.Count} 项错误，不能应用。"
+        Else
+            LabPlanStatus.Text = "策略修改后会自动重新计算；应用前还会再校验一次。"
+        End If
+        If ScrollToTop Then PanBack.ScrollToHome()
+    End Sub
+
+    Private Sub BuildPolicyRows(Plan As UpdatePlan)
+        _updatingPolicyUi = True
+        PanPolicies.Children.Clear()
+        For Each Group In Plan.Policies.Groups.Values.OrderBy(Function(G) GroupSortOrder(G.Key)).ThenBy(Function(G) G.Key).ToList()
+            Dim CurrentCheck As New MyCheckBox With {
+                .Text = GroupTitle(Group.Key),
+                .Checked = Group.Enabled,
+                .VerticalAlignment = VerticalAlignment.Center,
+                .Margin = New Thickness(0, 0, 8, 0)
+            }
+            Dim CurrentCombo As New MyComboBox With {
+                .Width = 170,
+                .Height = 28,
+                .HorizontalAlignment = HorizontalAlignment.Right,
+                .VerticalAlignment = VerticalAlignment.Center
+            }
+            Dim Strategies = UpdatePlanner.GetStrategyList(Group.Key).ToList()
+            If Not Strategies.Contains(Group.Strategy) Then Strategies.Add(Group.Strategy)
+            Dim SelectedIndex = 0
+            For Index = 0 To Strategies.Count - 1
+                Dim Strategy = Strategies(Index)
+                CurrentCombo.Items.Add(New MyComboBoxItem With {
+                    .Content = UpdatePlanner.GetStrategyLabel(Strategy),
+                    .Tag = Strategy.ToString()
+                })
+                If Strategy = Group.Strategy Then SelectedIndex = Index
+            Next
+            CurrentCombo.SelectedIndex = SelectedIndex
+            Dim Row As New Grid With {.MinHeight = 32, .Margin = New Thickness(0, 1, 0, 1)}
+            Row.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(1, GridUnitType.Star)})
+            Row.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(180)})
+            Grid.SetColumn(CurrentCombo, 1)
+            Row.Children.Add(CurrentCheck)
+            Row.Children.Add(CurrentCombo)
+            PanPolicies.Children.Add(Row)
+
+            Dim GroupKey = Group.Key
+            AddHandler CurrentCheck.Change,
+            Sub(Sender As Object, ByUser As Boolean)
+                If _updatingPolicyUi OrElse Not ByUser OrElse _session Is Nothing Then Return
+                Dim CurrentGroup As PolicyGroup = Nothing
+                If Not _session.Policies.Groups.TryGetValue(GroupKey, CurrentGroup) Then Return
+                CurrentGroup.Enabled = CurrentCheck.Checked
+                StartPolicyRebuild()
+            End Sub
+            AddHandler CurrentCombo.SelectionChanged,
+            Sub(Sender As Object, E As SelectionChangedEventArgs)
+                If _updatingPolicyUi OrElse _session Is Nothing Then Return
+                Dim Item = TryCast(CurrentCombo.SelectedItem, MyComboBoxItem)
+                If Item Is Nothing Then Return
+                Dim SelectedStrategy As UpdateStrategy
+                If Not UpdatePlanner.TryParseStrategy(If(Item.Tag?.ToString(), ""), SelectedStrategy) Then Return
+                Dim CurrentGroup As PolicyGroup = Nothing
+                If Not _session.Policies.Groups.TryGetValue(GroupKey, CurrentGroup) Then Return
+                CurrentGroup.Strategy = SelectedStrategy
+                StartPolicyRebuild()
+            End Sub
+        Next
+        _updatingPolicyUi = False
+    End Sub
+
+    Private Function GroupSortOrder(Group As String) As Integer
+        Select Case Group.ToLowerInvariant()
+            Case "mods" : Return 0
+            Case "config" : Return 1
+            Case "saves" : Return 2
+            Case "resourcepacks" : Return 3
+            Case "shaderpacks" : Return 4
+            Case "tacz" : Return 5
+            Case "#root" : Return 6
+            Case Else : Return 50
+        End Select
+    End Function
+
+    Private Function GroupTitle(Group As String) As String
+        Select Case Group.ToLowerInvariant()
+            Case "mods" : Return "Mod"
+            Case "config" : Return "配置"
+            Case "saves" : Return "存档"
+            Case "resourcepacks" : Return "资源包"
+            Case "shaderpacks" : Return "光影包"
+            Case "tacz" : Return "TaCZ 枪包"
+            Case "#root" : Return "根目录文件"
+            Case Else : Return Group
+        End Select
+    End Function
+
+    Private Sub StartPolicyRebuild()
+        If _session Is Nothing OrElse _session.Plan Is Nothing Then Return
+        If _updatingPolicyUi Then Return
+        Dim Input As New PlanBuildInput With {
+            .Session = _session,
+            .Policies = ClonePolicies(_session.Policies)
+        }
+        LabPlanStatus.Text = "正在按当前策略重新计算…"
+        BtnApply.IsEnabled = False
+        BuildLoader.Start(Input, IsForceRestart:=True)
+    End Sub
+
+    Private Function ClonePolicies(Source As UpdatePolicySet) As UpdatePolicySet
+        Dim Result As New UpdatePolicySet With {
+            .Groups = New Dictionary(Of String, PolicyGroup)(StringComparer.OrdinalIgnoreCase),
+            .PathStrategies = New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        }
+        For Each Pair In Source.Groups
+            Result.Groups(Pair.Key) = New PolicyGroup With {
+                .Key = Pair.Value.Key,
+                .DisplayName = Pair.Value.DisplayName,
+                .Enabled = Pair.Value.Enabled,
+                .Strategy = Pair.Value.Strategy
+            }
+        Next
+        For Each Pair In Source.PathStrategies
+            Result.PathStrategies(Pair.Key) = Pair.Value
+        Next
+        Return Result
+    End Function
+
+    '================ 操作 ================
+
+    Private Sub BtnSelectFile_Click(sender As Object, e As EventArgs) Handles BtnSelectFile.Click
+        If PageInstanceLeft.Instance Is Nothing Then
+            Hint("请先选择一个 Minecraft 版本！", HintType.Red)
+            Return
+        End If
+        Dim Files = Dialogs.SelectFile("选择整合包更新包", False,
+            filter:={({"eapack", "mrpack", "zip"}, "整合包更新包")})
+        Dim FilePath = If(Files Is Nothing, Nothing, Files.FirstOrDefault())
+        If String.IsNullOrEmpty(FilePath) Then Return
+        ModPackUpdate.SubmitLocal(PageInstanceLeft.Instance, FilePath)
+    End Sub
+
+    Private Sub BtnOnline_Click(sender As Object, e As EventArgs) Handles BtnOnline.Click
+        ModPackUpdate.OpenOnlinePicker(PageInstanceLeft.Instance)
+    End Sub
+
+    Private Sub BtnClearSelection_Click(sender As Object, e As EventArgs) Handles BtnClearSelection.Click
+        ClearSelection(True)
+    End Sub
+
+    Private Sub BtnRefreshPlan_Click(sender As Object, e As EventArgs) Handles BtnRefreshPlan.Click
+        If _session Is Nothing Then Return
+        StartPolicyRebuild()
+    End Sub
+
+    Private Sub BtnCancel_Click(sender As Object, e As EventArgs) Handles BtnCancel.Click
+        ClearSelection(True)
+    End Sub
+
+    Private Sub BtnApply_Click(sender As Object, e As EventArgs) Handles BtnApply.Click
+        If _session Is Nothing OrElse _session.Plan Is Nothing Then Return
+        If BuildLoader.State = LoadState.Loading Then
+            Hint("请等待更新策略重新计算完成。", HintType.Yellow)
+            Return
+        End If
+        Dim Session = _session
+        Dim Plan = Session.Plan
+        If Not Plan.CanApply Then
+            Hint("更新计划存在错误，不能应用：" & String.Join("；", Plan.Errors.Take(2)), HintType.Red)
+            Return
+        End If
+        If Plan.AddCount + Plan.ModifyCount + Plan.DeleteCount = 0 Then
+            Hint("当前已是最新内容，没有需要写入的文件。", HintType.Blue)
+            Return
+        End If
+        If McInstanceLock.IsLocked(Session.Instance) Then
+            Hint("该版本正在被其他任务占用，请稍后再试！", HintType.Red)
+            Return
+        End If
+        Dim Message As New System.Text.StringBuilder()
+        Message.AppendLine($"即将更新版本 {Session.Instance.Name}：")
+        Message.AppendLine($"新增 {Plan.AddCount}，覆盖 {Plan.ModifyCount}，删除 {Plan.DeleteCount}，跳过 {Plan.SkipCount}。")
+        Message.AppendLine($"需要下载 {StringUtils.FormatByteSize(Plan.DownloadBytes)}，包内读取 {StringUtils.FormatByteSize(Plan.PackageReadBytes)}。")
+        If Not PathUtils.IsSame(Session.Instance.PathIndie, Session.Instance.PathVersion) Then
+            Message.AppendLine("该版本未开启版本隔离，本次更新将修改共享游戏目录，可能影响其他版本。")
+        End If
+        If Not Plan.HasPreviousManifest AndAlso Plan.DeleteCount > 0 Then
+            Message.AppendLine("首次更新没有旧版本清单，完全匹配目录中被新包遗漏的本地文件也会被删除。")
+        End If
+        Message.AppendLine("应用前会再次校验签名、哈希与下载内容；写入前会备份，失败会自动回滚。")
+        If MyMsgBox(Message.ToString(), "确认应用更新", "更新", "取消", IsWarn:=True) = 2 Then Return
+
+        Dim Loaders As New List(Of LoaderBase)
+        Loaders.Add(New LoaderTask(Of Integer, Integer)("检查游戏占用",
+            Sub(Task As LoaderTask(Of Integer, Integer))
+                ModPackUpdate.CheckGameNotRunning(Session.Instance)
+            End Sub) With {.ProgressWeight = 0.2})
+        Loaders.Add(New LoaderTask(Of Integer, Integer)("校验更新包",
+            Sub(Task As LoaderTask(Of Integer, Integer))
+                UpdateStager.VerifyAndStage(Session.Package, Plan, Sub(P) Task.Progress = P, Task.CreateCancellationToken())
+            End Sub) With {.ProgressWeight = 1.0})
+        Dim HasDownloads = Plan.Entries.Any(Function(Entry) Entry.NeedsSource AndAlso Entry.Target IsNot Nothing AndAlso
+                                                          Entry.Target.Source = PCLCS.IncrementalUpdate.UpdateSourceKind.Download)
+        If HasDownloads Then
+            Loaders.Add(New LoaderTask(Of Integer, List(Of NetFile))("准备下载列表",
+                Sub(Task As LoaderTask(Of Integer, List(Of NetFile)))
+                    Task.Output = ModPackUpdate.PrepareDownloads(Session)
+                End Sub) With {.ProgressWeight = 0.1})
+            Loaders.Add(New LoaderDownload("下载更新的文件", New List(Of NetFile)) With {.ProgressWeight = 2.0})
+        End If
+        Loaders.Add(New LoaderTask(Of Integer, Integer)("校验更新文件",
+            Sub(Task As LoaderTask(Of Integer, Integer))
+                UpdateStager.VerifyStaged(Plan, Task.CreateCancellationToken())
+            End Sub) With {.ProgressWeight = 0.5})
+        Loaders.Add(New LoaderTask(Of Integer, ApplyReport)("应用更新",
+            Sub(Task As LoaderTask(Of Integer, ApplyReport))
+                Dim Report = UpdateApplier.Apply(Plan, Sub(P) Task.Progress = P, Task.CreateCancellationToken())
+                Session.LastReport = Report
+                Task.Output = Report
+            End Sub) With {.ProgressWeight = 2.0})
+
+        Dim Loader As New LoaderCombo(Of String)(Session.Instance.Name & " 整合包更新", Loaders) With {
+            .OnStateChanged =
+            Sub(CurrentLoader)
+                Select Case CurrentLoader.State
+                    Case LoadState.Finished
+                        Dim NewInstance = ReloadInstanceAfterUpdate(Session.Instance)
+                        FrmInstanceUpdate?.OnUpdateSuccess(NewInstance, Session.LastReport)
+                    Case LoadState.Failed
+                        MyMsgBox(If(CurrentLoader.Error Is Nothing, "未知错误", CurrentLoader.Error.GetDisplay(True)),
+                            CurrentLoader.Name & "失败", IsWarn:=True)
+                    Case LoadState.Canceled
+                        Hint(CurrentLoader.Name & "已取消！", HintType.Blue)
+                End Select
+            End Sub
+        }
+
+        Dim Worker As New RedoableWorker(Sub() Loader.WaitForExit(Session.Instance.PathVersion))
+        If Not McInstanceLock.TryAcquire(Worker, Session.Instance.PathVersion) Then
+            Hint("该版本正在被其他任务占用，无法开始更新！", HintType.Red)
+            Return
+        End If
+        Worker.Start()
+        LoaderTaskbarAdd(Loader)
+        FrmMain.BtnExtraDownload.ShowRefresh()
+        FrmMain.BtnExtraDownload.Ribble()
+        FrmMain.PageChange(FormMain.PageType.TaskManager)
+    End Sub
+
+    Private Function ReloadInstanceAfterUpdate(OldInstance As McInstance) As McInstance
+        Dim NewInstance = New McInstance(OldInstance.PathVersion).Load()
+        WriteIni(McFolderSelected & "PCL.ini", "InstanceCache", "")
+        If PageInstanceLeft.Instance IsNot Nothing AndAlso PathUtils.IsSame(PageInstanceLeft.Instance.PathVersion, OldInstance.PathVersion) Then
+            PageInstanceLeft.Instance = NewInstance
+        End If
+        If McInstanceSelected IsNot Nothing AndAlso PathUtils.IsSame(McInstanceSelected.PathVersion, OldInstance.PathVersion) Then
+            McInstanceSelected = NewInstance
+        End If
+        LoaderFolderRun(McInstanceListLoader, McFolderSelected, LoaderFolderRunType.ForceRun, MaxDepth:=1, ExtraPath:="versions\")
+        Return NewInstance
+    End Function
+
+End Class

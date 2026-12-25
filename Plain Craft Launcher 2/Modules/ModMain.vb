@@ -414,6 +414,7 @@ EndHint:
     Public FrmInstanceModDisabled As PageInstanceModDisabled
     Public FrmInstanceSetup As PageInstanceSetup
     Public FrmInstanceExport As PageInstanceExport
+    Public FrmInstanceUpdate As PageInstanceUpdate
     Public FrmDownloadModify As PageDownloadModify
 
     '资源信息分页声明
