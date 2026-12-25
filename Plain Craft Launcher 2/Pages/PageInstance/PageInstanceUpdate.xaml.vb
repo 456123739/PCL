@@ -754,7 +754,7 @@ Public Class PageInstanceUpdate
         If Not Plan.HasPreviousManifest AndAlso Plan.DeleteCount > 0 Then
             Message.AppendLine("首次更新没有旧版本清单，且已允许「完全匹配」删除本地未管理文件；请确认没有需要保留的自装 Mod/资源包。")
         End If
-        Dim ChangedMapCount = Plan.Entries.Count(Function(E) E.NeedsSource AndAlso E.Target IsNot Nothing AndAlso E.Target.MapArchive)
+        Dim ChangedMapCount = Plan.Entries.Where(Function(MapEntry) MapEntry.NeedsSource AndAlso MapEntry.Target IsNot Nothing AndAlso MapEntry.Target.MapArchive).Count()
         If ChangedMapCount > 0 Then
             Dim SavesPolicy As PolicyGroup = Nothing
             Dim SavesEnabled = Plan.Policies.Groups.TryGetValue("saves", SavesPolicy) AndAlso SavesPolicy.Enabled
