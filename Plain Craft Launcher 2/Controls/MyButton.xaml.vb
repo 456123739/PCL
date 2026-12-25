@@ -236,9 +236,9 @@ Public Class MyButton
             _owner.PerformClick()
         End Sub
 
-        Protected Overrides Function GetPatternCore(Pattern As PatternInterface) As Object
+        Public Overrides Function GetPattern(Pattern As PatternInterface) As Object
             If Pattern = PatternInterface.Invoke Then Return Me
-            Return MyBase.GetPatternCore(Pattern)
+            Return MyBase.GetPattern(Pattern)
         End Function
     End Class
 

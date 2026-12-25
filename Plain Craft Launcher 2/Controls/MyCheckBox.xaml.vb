@@ -275,9 +275,9 @@ Public Class MyCheckBox
             _owner.SetChecked(Not _owner.Checked, True)
         End Sub
 
-        Protected Overrides Function GetPatternCore(Pattern As PatternInterface) As Object
+        Public Overrides Function GetPattern(Pattern As PatternInterface) As Object
             If Pattern = PatternInterface.Toggle Then Return Me
-            Return MyBase.GetPatternCore(Pattern)
+            Return MyBase.GetPattern(Pattern)
         End Function
     End Class
 
