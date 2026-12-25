@@ -438,11 +438,11 @@ Refresh:
         Try
             '旧版在 Help/About/Test 全部隐藏时会自动隐藏“更多”；日志页加入后一次性恢复入口。
             If Settings.Get(Of Integer)("UiHiddenOtherLogMigration") < 1 Then
-                Settings.Set("UiHiddenOtherLogMigration", 1)
                 If Settings.Get(Of Boolean)("UiHiddenPageOther") AndAlso Settings.Get(Of Boolean)("UiHiddenOtherHelp") AndAlso
                    Settings.Get(Of Boolean)("UiHiddenOtherAbout") AndAlso Settings.Get(Of Boolean)("UiHiddenOtherTest") Then
                     Settings.Set("UiHiddenPageOther", False)
                 End If
+                Settings.Set("UiHiddenOtherLogMigration", 1)
             End If
             '顶部栏
             If Not HiddenForceShow AndAlso Settings.Get(Of Boolean)("UiHiddenPageDownload") AndAlso Settings.Get(Of Boolean)("UiHiddenPageLink") AndAlso Settings.Get(Of Boolean)("UiHiddenPageSetup") AndAlso Settings.Get(Of Boolean)("UiHiddenPageOther") Then

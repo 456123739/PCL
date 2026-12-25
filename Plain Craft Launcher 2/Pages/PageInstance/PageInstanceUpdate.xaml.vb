@@ -187,6 +187,7 @@ Public Class PageInstanceUpdate
                 Case LoadState.Canceled
                     WriteRunLog("阶段取消：" & Current.Name, LogLevel.Warn)
             End Select
+            If _runLog IsNot Nothing Then _runLog.Flush()
         End Sub
     End Sub
 
@@ -237,6 +238,33 @@ Public Class PageInstanceUpdate
                              Not _session.KeepAlive
     End Sub
 
+    Private Function IsOnPageInstance(Instance As McInstance) As Boolean
+        Return Instance IsNot Nothing AndAlso PageInstanceLeft.Instance IsNot Nothing AndAlso
+               PathUtils.IsSame(PageInstanceLeft.Instance.PathVersion, Instance.PathVersion)
+    End Function
+
+    ''' <summary>后台应用属于另一个版本时，不在当前版本的页面展示或恢复该任务的操作状态。</summary>
+    Private Sub ShowForeignApplyNotice(Session As UpdateSession)
+        If Session Is Nothing Then Return
+        PanPlan.Visibility = Visibility.Collapsed
+        CardLoading.Visibility = Visibility.Collapsed
+        CardApplyStatus.Visibility = Visibility.Collapsed
+        CardUpdateLog.Visibility = Visibility.Collapsed
+        BtnClearSelection.Visibility = Visibility.Collapsed
+        BtnSelectFile.IsEnabled = False
+        BtnOnline.IsEnabled = False
+        BtnClearSelection.IsEnabled = False
+        BtnRefreshPlan.IsEnabled = False
+        BtnApply.IsEnabled = False
+        BtnCancel.IsEnabled = False
+        PanPolicies.IsEnabled = False
+        PanInitialDelete.IsEnabled = False
+        PanMapExtract.IsEnabled = False
+        LabInstance.Text = If(PageInstanceLeft.Instance Is Nothing, "尚未选择版本", "当前版本：" & PageInstanceLeft.Instance.Name)
+        LabInstance.ToolTip = LabInstance.Text
+        SetStatus($"{Session.Instance.Name} 的更新正在后台应用；完成前不能查看或开始其它更新。", MyHint.Themes.Blue, True)
+    End Sub
+
     Private Sub BtnCancelApplying_Click(sender As Object, e As EventArgs) Handles BtnCancelApplying.Click
         If _applyLoader Is Nothing OrElse _applyLoader.State <> LoadState.Loading Then Return
         If _cancelRequested Then Return
@@ -260,6 +288,7 @@ Public Class PageInstanceUpdate
             Hint("当前没有可打开的更新日志文件。", HintType.Blue)
             Return
         End If
+        If _runLog IsNot Nothing Then _runLog.Flush()
         OpenExplorer(_updateLogFilePath)
     End Sub
 
@@ -296,6 +325,7 @@ Public Class PageInstanceUpdate
             Listed += 1
         Next
         If ChangedTotal > Listed Then WriteRunLog($"其余 {ChangedTotal - Listed} 项变更未逐项列出；请查看计划诊断或完整日志。", LogLevel.Warn)
+        If _runLog IsNot Nothing Then _runLog.Flush()
     End Sub
 
     Private Sub PageInstanceUpdate_Loaded(sender As Object, e As RoutedEventArgs) Handles Me.Loaded
@@ -309,6 +339,10 @@ Public Class PageInstanceUpdate
         If Not _loadersReady Then Return
         SyncCurrentInstance()
         ActivatePending()
+        If _session IsNot Nothing AndAlso _session.KeepAlive AndAlso Not IsOnPageInstance(_session.Instance) Then
+            ShowForeignApplyNotice(_session)
+            Return
+        End If
         Dim IsAnalyzing = _request IsNot Nothing AndAlso AnalyzeLoader IsNot Nothing AndAlso AnalyzeLoader.State = LoadState.Loading
         If _request IsNot Nothing AndAlso Not IsAnalyzing AndAlso _session IsNot Nothing Then
             ShowPlan(False)
@@ -350,7 +384,7 @@ Public Class PageInstanceUpdate
     Public Sub OnUpdateSuccess(NewInstance As McInstance, Report As ApplyReport, CompletedSession As UpdateSession)
         If CompletedSession IsNot Nothing Then CompletedSession.KeepAlive = False
         If _session IsNot Nothing AndAlso _session Is CompletedSession Then
-            DisposeSessionSafe(_session)
+            '由调用方在 OnUpdateSuccess 返回后统一 ReleaseApplyingSession，避免重复释放更新包。
             _session = Nothing
         End If
         _pendingApplyClick = False
@@ -369,6 +403,7 @@ Public Class PageInstanceUpdate
         If PageInstanceLeft.Instance Is Nothing OrElse Not PathUtils.IsSame(PageInstanceLeft.Instance.PathVersion, NewInstance.PathVersion) OrElse
            _session IsNot Nothing OrElse _request IsNot Nothing Then
             Hint($"{NewInstance.Name} 的整合包更新完成！", HintType.Green)
+            If IsVisible AndAlso _session Is Nothing AndAlso _request Is Nothing Then ShowIdle()
             Return
         End If
         _successMessage = Message
@@ -625,6 +660,10 @@ Public Class PageInstanceUpdate
 
     Public Sub Refresh() Implements IRefreshable.Refresh
         SyncCurrentInstance()
+        If _session IsNot Nothing AndAlso _session.KeepAlive AndAlso Not IsOnPageInstance(_session.Instance) Then
+            ShowForeignApplyNotice(_session)
+            Return
+        End If
         If _request IsNot Nothing AndAlso _session Is Nothing Then
             StartAnalysis(_request)
         ElseIf _session IsNot Nothing Then
@@ -1320,18 +1359,39 @@ Public Class PageInstanceUpdate
                         WriteRunLog("更新任务失败。", LogLevel.Error, CurrentLoader.Error)
                         StopApplyProgress()
                         Session.KeepAlive = False
-                        RestoreApplyControls()
-                        If FrmInstanceUpdate Is Nothing Then Session.Dispose() Else FrmInstanceUpdate.ReleaseApplyingSession(Session)
-                        LabPlanStatus.Text = "更新失败，详情见上方执行日志。"
+                        Dim FailedMatchesPage = _session Is Session AndAlso IsOnPageInstance(Session.Instance)
+                        If FailedMatchesPage Then
+                            RestoreApplyControls()
+                            If FrmInstanceUpdate Is Nothing Then Session.Dispose() Else ReleaseApplyingSession(Session)
+                            LabPlanStatus.Text = "更新失败，详情见上方执行日志。"
+                        Else
+                            If _session Is Session Then _session = Nothing
+                            If _request IsNot Nothing AndAlso PathUtils.IsSame(_request.Instance.PathVersion, Session.Instance.PathVersion) Then _request = Nothing
+                            If FrmInstanceUpdate Is Nothing Then Session.Dispose() Else ReleaseApplyingSession(Session)
+                            If IsVisible AndAlso _session Is Nothing AndAlso _request Is Nothing Then ShowIdle()
+                        End If
                         MyMsgBox(If(CurrentLoader.Error Is Nothing, "未知错误", CurrentLoader.Error.GetDisplay(True)),
                             CurrentLoader.Name & "失败", IsWarn:=True)
                     Case LoadState.Canceled
                         WriteRunLog("更新任务已取消，任务状态已进入终态。", LogLevel.Warn)
+                        If ApplyTask.WasCanceled Then
+                            WriteRunLog("应用器已响应取消并完成事务回滚。", LogLevel.Warn)
+                        ElseIf ApplyTask.State <> LoadState.Finished Then
+                            WriteRunLog("取消发生在写入步骤之前，无需文件回滚。", LogLevel.Warn)
+                        End If
                         StopApplyProgress()
                         Session.KeepAlive = False
-                        RestoreApplyControls()
-                        If FrmInstanceUpdate Is Nothing Then Session.Dispose() Else FrmInstanceUpdate.ReleaseApplyingSession(Session)
-                        LabPlanStatus.Text = "更新已取消；已完成的写入由应用事务回滚，详细过程见上方日志。"
+                        Dim CanceledMatchesPage = _session Is Session AndAlso IsOnPageInstance(Session.Instance)
+                        If CanceledMatchesPage Then
+                            RestoreApplyControls()
+                            If FrmInstanceUpdate Is Nothing Then Session.Dispose() Else ReleaseApplyingSession(Session)
+                            LabPlanStatus.Text = "更新已取消；已完成的写入由应用事务回滚，详细过程见上方日志。"
+                        Else
+                            If _session Is Session Then _session = Nothing
+                            If _request IsNot Nothing AndAlso PathUtils.IsSame(_request.Instance.PathVersion, Session.Instance.PathVersion) Then _request = Nothing
+                            If FrmInstanceUpdate Is Nothing Then Session.Dispose() Else ReleaseApplyingSession(Session)
+                            If IsVisible AndAlso _session Is Nothing AndAlso _request Is Nothing Then ShowIdle()
+                        End If
                         Hint(CurrentLoader.Name & "已取消！", HintType.Blue)
                 End Select
             End Sub

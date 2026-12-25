@@ -15,7 +15,7 @@
 ## 回退与备份
 
 - 普通权限：每次升级在 `%LOCALAPPDATA%\PCLPatcher\Backups\<事务号>\` 下保存原 exe 和清单。
-- **以管理员身份运行**：备份改存到 `%ProgramData%\PCLPatcher\Backups\` 并收紧为管理员/SYSTEM 可写；此时请同样以管理员身份运行工具再还原，避免普通权限进程篡改管理员备份。
+- **以管理员身份运行**：备份改存到 `%ProgramFiles%\PCLPatcher\Backups\`，父目录与备份目录都会拒绝重解析点、收紧为仅 Administrators/SYSTEM 并强制所有者，普通用户无法预先创建或篡改；此时请同样以管理员身份运行工具再还原，避免普通权限进程看不到受保护备份。
 - 点击“还原上次升级”只使用当前已确认目标对应的最近备份；如果目标文件已删除、不再是当前内置 PCL，或被其他程序修改，工具会拒绝还原并显示原因。
 - 如果覆盖过程中断（例如模拟崩溃后清单停在 `applying`），只要目标已是内置 PCL，仍可通过“还原上次升级”恢复备份。
 - 备份目录可在工具内直接打开；工具日志位于 `%LOCALAPPDATA%\PCLPatcher\logs\patcher.log`。

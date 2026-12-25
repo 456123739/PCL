@@ -91,7 +91,7 @@ Public Class PageOtherLog
         End If
         Dim OwnerWindow = Window.GetWindow(Me)
         If OwnerWindow IsNot Nothing AndAlso OwnerWindow.WindowState = WindowState.Minimized Then Return
-        If TextLog.IsKeyboardFocusWithin OrElse TextLog.SelectionLength > 0 Then Return
+        If TextLog.IsKeyboardFocusWithin Then Return
         RefreshLog(False)
     End Sub
 
@@ -390,7 +390,6 @@ Public Class PageOtherLog
 
         If WatcherSource Then
             Dim WatcherKey = "watcher:" & SourcePath
-            If Not Force AndAlso WatcherKey = _lastKey AndAlso TextLog.Text = _lastText Then Return
             Dim Lines As String() = Array.Empty(Of String)()
             Try
                 If McLaunchWatcher IsNot Nothing Then Lines = McLaunchWatcher.LatestLog.ToArray()

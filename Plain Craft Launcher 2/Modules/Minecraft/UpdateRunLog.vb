@@ -25,7 +25,8 @@ Public Class UpdateRunLog
             Dim Folder = Paths.BaseThenName & "UpdateLogs\"
             DirectoryUtils.Create(Folder)
             FilePath = Folder & "Update-" & RunId & ".log"
-            _writer = New StreamWriter(FilePath, False, New UTF8Encoding(False)) With {.AutoFlush = True}
+            '逐文件明细可能有数千条；关闭逐行同步刷新，在阶段结束、查看文件和释放时统一刷新。
+            _writer = New StreamWriter(FilePath, False, New UTF8Encoding(False)) With {.AutoFlush = False}
             FileAvailable = True
         Catch ex As Exception
             ' 磁盘/权限问题不能中断更新主流程；UI 仍可通过事件显示日志。
@@ -41,14 +42,21 @@ Public Class UpdateRunLog
         Try
             Text = Sanitize(Raw)
         Catch
-            Text = Raw
+            '脱敏失败时不能把可能含凭据的原文写入日志。
+            Text = "[日志文本处理失败，内容已隐藏]"
         End Try
         Dim Line = $"[{Date.Now:HH:mm:ss.fff}] [{Level}] {Text}"
         SyncLock _gate
-            If Not _disposed AndAlso _writer IsNot Nothing Then
+            If _disposed Then Return
+            If _writer IsNot Nothing Then
                 Try
                     _writer.WriteLine(Line)
+                    If Level = LogLevel.Warn OrElse Level = LogLevel.Error Then _writer.Flush()
                 Catch WriteError As Exception
+                    Try
+                        _writer.Dispose()
+                    Catch
+                    End Try
                     _writer = Nothing
                     FileAvailable = False
                     FileError = WriteError.Message
@@ -66,6 +74,24 @@ Public Class UpdateRunLog
             RaiseEvent LineWritten(Line)
         Catch
         End Try
+    End Sub
+
+    ''' <summary>把缓冲区中的日志立即写入磁盘，便于执行期间打开日志文件。</summary>
+    Public Sub Flush()
+        SyncLock _gate
+            If _disposed OrElse _writer Is Nothing Then Return
+            Try
+                _writer.Flush()
+            Catch WriteError As Exception
+                Try
+                    _writer.Dispose()
+                Catch
+                End Try
+                _writer = Nothing
+                FileAvailable = False
+                FileError = WriteError.Message
+            End Try
+        End SyncLock
     End Sub
 
     Private Shared Function Sanitize(Text As String) As String

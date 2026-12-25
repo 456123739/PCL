@@ -338,7 +338,12 @@ namespace PCLPatcher
             string tempPath = manifestPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                File.WriteAllLines(tempPath, lines, new UTF8Encoding(false));
+                byte[] data = new UTF8Encoding(false).GetBytes(string.Join("\r\n", lines) + "\r\n");
+                using (FileStream stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(data, 0, data.Length);
+                    stream.Flush(true);
+                }
                 if (File.Exists(manifestPath)) File.Replace(tempPath, manifestPath, null, true);
                 else File.Move(tempPath, manifestPath);
             }
@@ -465,9 +470,9 @@ namespace PCLPatcher
             }
             else if (IsElevatedProcess())
             {
-                // 管理员模式不能信任普通用户可写的 %LOCALAPPDATA% 备份清单；
-                // 放到 ProgramData，并只允许 Administrators/SYSTEM 写入。
-                _backupRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PCLPatcher", "Backups");
+                // 管理员模式不能信任普通用户可写的 %LOCALAPPDATA%，以及可能被普通用户预建的 ProgramData 子目录；
+                // 放到 Program Files 下，并把父目录和备份目录都收紧为 Administrators/SYSTEM。
+                _backupRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PCLPatcher", "Backups");
             }
             else
             {
@@ -492,26 +497,83 @@ namespace PCLPatcher
 
         private void EnsureBackupRoot()
         {
-            System.IO.Directory.CreateDirectory(_backupRoot);
-            if (!IsElevatedProcess() || _customBackupRoot) return;
-            try
+            if (!IsElevatedProcess() || _customBackupRoot)
             {
-                DirectoryInfo directory = new DirectoryInfo(_backupRoot);
-                DirectorySecurity security = directory.GetAccessControl();
-                security.SetAccessRuleProtection(true, false);
-                SecurityIdentifier admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-                SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-                security.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-                security.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-                directory.SetAccessControl(security);
+                System.IO.Directory.CreateDirectory(_backupRoot);
+                return;
             }
-            catch (Exception ex)
+            string appRoot = Path.GetDirectoryName(_backupRoot);
+            if (string.IsNullOrEmpty(appRoot)) throw new PatcherException("管理员备份目录无效。");
+            RejectUnsafeExistingElevatedDirectory(appRoot);
+            RejectUnsafeExistingElevatedDirectory(_backupRoot);
+            System.IO.Directory.CreateDirectory(appRoot);
+            System.IO.Directory.CreateDirectory(_backupRoot);
+            ProtectElevatedDirectory(appRoot);
+            ProtectElevatedDirectory(_backupRoot);
+            ValidateElevatedDirectory(appRoot);
+            ValidateElevatedDirectory(_backupRoot);
+        }
+
+        private static void RejectUnsafeExistingElevatedDirectory(string directory)
+        {
+            if (!System.IO.Directory.Exists(directory)) return;
+            DirectoryInfo info = new DirectoryInfo(directory);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new PatcherException("管理员备份目录已存在且是重解析点，拒绝使用：" + directory);
+            DirectorySecurity security = info.GetAccessControl();
+            SecurityIdentifier admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            IdentityReference owner = security.GetOwner(typeof(SecurityIdentifier));
+            if (owner == null || (!owner.Equals(admins) && !owner.Equals(system)))
+                throw new PatcherException("管理员备份目录已存在且不属于 Administrators/SYSTEM，拒绝使用：" + directory);
+            FileSystemRights writeBits = FileSystemRights.WriteData | FileSystemRights.AppendData |
+                FileSystemRights.WriteExtendedAttributes | FileSystemRights.WriteAttributes |
+                FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
+                FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+            foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
             {
-                // 管理员模式不能让普通用户可写的目录承载还原来源。
-                if (IsElevatedProcess() && !_customBackupRoot)
-                    throw new PatcherException("无法保护管理员备份目录，已停止覆盖：" + _backupRoot + "（" + ex.Message + "）", ex);
+                if (rule.AccessControlType != AccessControlType.Allow) continue;
+                if (rule.IdentityReference.Equals(admins) || rule.IdentityReference.Equals(system)) continue;
+                if ((rule.FileSystemRights & writeBits) != 0)
+                    throw new PatcherException("管理员备份目录已存在且包含非管理员写入权限，拒绝使用：" + directory);
+            }
+        }
+
+        private static void ProtectElevatedDirectory(string directory)
+        {
+            DirectoryInfo info = new DirectoryInfo(directory);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new PatcherException("管理员备份目录是重解析点，拒绝使用：" + directory);
+            DirectorySecurity security = info.GetAccessControl();
+            security.SetAccessRuleProtection(true, false);
+            foreach (FileSystemAccessRule rule in security.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToList())
+                security.RemoveAccessRuleAll(rule);
+            SecurityIdentifier admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            security.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            security.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            security.SetOwner(admins);
+            info.SetAccessControl(security);
+        }
+
+        private static void ValidateElevatedDirectory(string directory)
+        {
+            DirectoryInfo info = new DirectoryInfo(directory);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new PatcherException("管理员备份目录是重解析点，拒绝使用：" + directory);
+            DirectorySecurity security = info.GetAccessControl();
+            SecurityIdentifier admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            IdentityReference owner = security.GetOwner(typeof(SecurityIdentifier));
+            if (owner == null || (!owner.Equals(admins) && !owner.Equals(system)))
+                throw new PatcherException("管理员备份目录的所有者不是 Administrators/SYSTEM，拒绝使用：" + directory);
+            foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            {
+                if (rule.AccessControlType != AccessControlType.Allow) continue;
+                if (!rule.IdentityReference.Equals(admins) && !rule.IdentityReference.Equals(system))
+                    throw new PatcherException("管理员备份目录存在非管理员权限，拒绝使用：" + directory);
             }
         }
 
@@ -694,7 +756,7 @@ namespace PCLPatcher
         private bool IsRollbackCandidate(PatchManifest manifest, TargetInfo target)
         {
             if (manifest == null || target == null || _payload == null) return false;
-            if (manifest.State != "applied" && manifest.State != "applying" && manifest.State != "rollback_failed") return false;
+            if (manifest.State != "applied" && manifest.State != "applying" && manifest.State != "rollback_failed" && manifest.State != "ready") return false;
             if (!string.Equals(manifest.PostSha256, _payload.Sha256, StringComparison.OrdinalIgnoreCase)) return false;
             if (!string.Equals(manifest.PayloadSha256, _payload.Sha256, StringComparison.OrdinalIgnoreCase)) return false;
             try
@@ -710,6 +772,16 @@ namespace PCLPatcher
 
         public IEnumerable<PatchManifest> FindBackups(string targetDirectory)
         {
+            bool prepared = false;
+            try
+            {
+                EnsureBackupRoot();
+                prepared = true;
+            }
+            catch
+            {
+            }
+            if (!prepared) yield break;
             if (!System.IO.Directory.Exists(_backupRoot)) yield break;
             foreach (string directory in System.IO.Directory.GetDirectories(_backupRoot).OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
             {
@@ -751,7 +823,7 @@ namespace PCLPatcher
                     log("目标文件已经是备份时的版本，无需再次写入。");
                     return;
                 }
-                if (!internalRollback && !string.Equals(currentHash, expectedCurrentHash, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(currentHash, expectedCurrentHash, StringComparison.OrdinalIgnoreCase))
                     throw new PatcherException("目标文件已被其它程序修改，无法安全还原（当前 SHA256：" + ShortHash(currentHash) + "）。");
                 EnsureCanReplace(targetPath);
             }

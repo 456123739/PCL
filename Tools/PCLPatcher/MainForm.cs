@@ -195,6 +195,8 @@ namespace PCLPatcher
                 if (_service.Payload == null)
                     throw new PatcherException(_payloadError ?? "当前程序未内置 PCL 文件。");
 
+                // 在覆盖前记住目标：若进程在替换文件后、写回成功状态前中断，重启时仍能校验并还原。
+                SaveLastTarget(target);
                 _labStatus.Text = "正在备份并覆盖 PCL…";
                 PatchResult result = await Task.Run(() => _service.Apply(target, AppendLog));
                 if (result.AlreadyUpToDate)
@@ -378,7 +380,11 @@ namespace PCLPatcher
             if (_busy) return;
             try
             {
-                _btnRestore.Enabled = _service.CanRollback(_target);
+                bool canRollback = _service.CanRollback(_target);
+                _btnRestore.Enabled = canRollback;
+                if (!canRollback && _target != null && _service.Payload != null &&
+                    string.Equals(_target.Sha256, _service.Payload.Sha256, StringComparison.OrdinalIgnoreCase))
+                    _labStatus.Text = "目标已是当前内置 PCL；当前权限下找不到可还原备份。若上次以管理员身份升级，请以管理员身份运行本工具后还原。";
             }
             catch
             {
