@@ -574,6 +574,14 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
     Check(rejected, "ZIP entry exceeding declared size is rejected during read");
 }
 
+// EAPK2 block raw sizes must be justified by actual stored entry data, not just a small block list.
+{
+    using FileRandomAccessSource source = new(Fixture("eapk2_block_bomb.eapack"));
+    bool rejected = false;
+    try { using Eapk2PackageReader bomb = new(source, ownsSource: false); } catch (InvalidDataException) { rejected = true; }
+    Check(rejected, "EAPK2 block table raw-size bomb is rejected");
+}
+
 // Map archives follow the saves policy; default skip-same preserves existing worlds, and the map switch can disable extraction.
 {
     string mapPolicyRoot = NewRoot();

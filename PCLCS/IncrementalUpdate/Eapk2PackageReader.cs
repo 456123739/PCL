@@ -94,6 +94,7 @@ public sealed class Eapk2PackageReader : IDisposable {
         JArray blocks = header["blocks"] as JArray ?? throw new InvalidDataException("EAPK2 blocks 不是数组");
         if (blocks.Count > MaxBlocks) throw new InvalidDataException("EAPK2 块数过多");
         long offset = _dataStart;
+        long totalBlockRaw = 0;
         foreach (JToken token in blocks) {
             JArray pair = token as JArray;
             if (pair == null || pair.Count != 2) throw new InvalidDataException("EAPK2 块不是 [comp, raw]");
@@ -101,7 +102,10 @@ public sealed class Eapk2PackageReader : IDisposable {
             int rawLen = ToInt(pair[1], "块原始长度");
             if (comp <= 0 || rawLen <= 0) throw new InvalidDataException("EAPK2 块长度非正");
             if (comp > MaxBlockComp || rawLen > MaxBlockRaw) throw new InvalidDataException("EAPK2 块超出上限");
+            if (rawLen > _blockSize) throw new InvalidDataException("EAPK2 块原始长度超过 block_size");
+            if (rawLen > Math.Max(32L << 20, (long)comp * 32768)) throw new InvalidDataException("EAPK2 块压缩比异常");
             if (offset + comp > _source.Length) throw new InvalidDataException("EAPK2 块越过文件末尾");
+            totalBlockRaw += rawLen;
             _blocks.Add((comp, rawLen));
             _blockOffsets.Add(offset);
             offset += comp;
@@ -176,6 +180,8 @@ public sealed class Eapk2PackageReader : IDisposable {
             }
             _entries.Add(entry);
         }
+        if (totalBlockRaw > Math.Max(64L << 20, totalStored * 2))
+            throw new InvalidDataException("EAPK2 块原始总大小与条目数据量不匹配");
     }
 
     public Stream OpenLogical(PackageEntry entry) {
