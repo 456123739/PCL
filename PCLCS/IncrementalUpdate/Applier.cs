@@ -178,6 +178,8 @@ public static class UpdateApplier {
         Dictionary<string, string> savedKeys = null;
         byte[] newBytes = null;
         if (op.Kind == "MergeKeys") {
+            if (new FileInfo(stage).Length > 64L << 20 || (File.Exists(target) && new FileInfo(target).Length > 64L << 20))
+                throw new IOException("键位合并文件过大：" + op.RelativePath);
             savedKeys = op.OriginalExisted ? ReadKeybindLines(File.ReadAllBytes(target)) : new Dictionary<string, string>(StringComparer.Ordinal);
             newBytes = MergeKeybindBytes(File.ReadAllBytes(stage), savedKeys);
         }
@@ -393,14 +395,13 @@ public static class UpdateApplier {
                 if (File.Exists(target)) File.Delete(target);
                 op.State = "Restored";
                 SaveJournal(journalPath, journal);
-            } else if (op.OriginalExisted && (op.State == "BackupReady" || op.State == "Installing" || op.State == "Installed" || op.State == "Deleting" || op.State == "Deleted")) {
-                if (File.Exists(target)) {
-                    // 备份丢失但目标仍在：可能是备份复制前崩溃，保留原目标。
-                    op.State = "Restored";
-                    SaveJournal(journalPath, journal);
-                    continue;
-                }
-                throw new IOException("找不到备份且目标已丢失：" + op.RelativePath);
+            } else if (op.OriginalExisted && (op.State == "Pending" || op.State == "BackupReady")) {
+                // 尚未触碰目标（或备份期间崩溃），保留原目标即可。
+                op.State = "Restored";
+                SaveJournal(journalPath, journal);
+            } else if (op.OriginalExisted && (op.State == "Installing" || op.State == "Installed" || op.State == "Deleting" || op.State == "Deleted")) {
+                // 目标已经被改写或删除而备份丢失，不能把新内容误当成原内容保留。
+                throw new IOException("找不到备份，无法恢复：" + op.RelativePath);
             } else if (op.State != "Pending" && op.State != "Installed" && op.State != "Restored" && op.State != "Deleted") {
                 throw new IOException("无法判断回滚状态：" + op.RelativePath + " (" + op.State + ")");
             }
@@ -426,6 +427,7 @@ public static class UpdateApplier {
             }
             if (journal == null) continue;
             try {
+                ValidateJournal(journal, root, directory);
                 if (journal.Phase == "installed") {
                     if (!File.Exists(journal.ManifestTemp)) {
                         // 清单临时文件缺失则回滚，宁可回到旧版本也不留下不明状态。
@@ -455,6 +457,26 @@ public static class UpdateApplier {
             }
         }
         return warnings;
+    }
+
+    private static void ValidateJournal(UpdateJournal journal, string root, string workDir) {
+        if (journal.Operations == null) throw new InvalidDataException("更新日志缺少操作列表");
+        string expectedManifest = Path.GetFullPath(Path.Combine(workDir, "manifest.json"));
+        if (string.IsNullOrEmpty(journal.ManifestTemp) ||
+            !Path.GetFullPath(journal.ManifestTemp).Equals(expectedManifest, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("更新日志的清单临时路径非法");
+        foreach (UpdateJournalOperation op in journal.Operations) {
+            if (op == null || string.IsNullOrEmpty(op.RelativePath)) throw new InvalidDataException("更新日志包含空操作");
+            string normalized = PathSafety.NormalizeRelative(op.RelativePath);
+            if (!normalized.Equals(op.RelativePath, StringComparison.Ordinal)) throw new InvalidDataException("更新日志路径未规范化：" + op.RelativePath);
+            PathSafety.CombineWithin(root, op.RelativePath);
+            if (!string.IsNullOrEmpty(op.BackupRelative)) {
+                string backup = PathSafety.NormalizeRelative(op.BackupRelative);
+                if (!backup.Equals(op.BackupRelative, StringComparison.Ordinal) || !backup.StartsWith("backup/", StringComparison.Ordinal))
+                    throw new InvalidDataException("更新日志的备份路径非法：" + op.BackupRelative);
+                PathSafety.CombineWithin(workDir, op.BackupRelative);
+            }
+        }
     }
 
     private static void CleanupWorkDirectory(string root, string workDir) {

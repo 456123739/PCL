@@ -139,10 +139,12 @@ public sealed class HttpRangeSource : IRandomAccessSource {
 
     private static void AddApiKey(HttpRequestMessage request, string url) {
         if (string.IsNullOrEmpty(CurseForgeApiKey)) return;
-        if (url.IndexOf("api.curseforge.com", StringComparison.OrdinalIgnoreCase) >= 0 ||
-            url.IndexOf("forgecdn.net", StringComparison.OrdinalIgnoreCase) >= 0) {
-            request.Headers.TryAddWithoutValidation("x-api-key", CurseForgeApiKey);
-        }
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri uri)) return;
+        string host = uri.Host.TrimEnd('.');
+        bool isCurseForgeHost = host.Equals("api.curseforge.com", StringComparison.OrdinalIgnoreCase) ||
+                                host.Equals("forgecdn.net", StringComparison.OrdinalIgnoreCase) ||
+                                host.EndsWith(".forgecdn.net", StringComparison.OrdinalIgnoreCase);
+        if (isCurseForgeHost) request.Headers.TryAddWithoutValidation("x-api-key", CurseForgeApiKey);
     }
 
     private static long ParseContentRangeTotal(ContentRangeHeaderValue range) {

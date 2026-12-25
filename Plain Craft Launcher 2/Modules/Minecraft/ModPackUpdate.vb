@@ -80,7 +80,7 @@ Public Module ModPackUpdate
         Dim Target = OnlineTarget
         OnlineTarget = Nothing
         If Target Is Nothing Then
-            Hint("请从版本设置的“更新”页进入在线整合包选择流程。", HintType.Red)
+            Hint("请从版本设置的「更新」页进入在线整合包选择流程。", HintType.Red)
             Return
         End If
         If Version Is Nothing Then
