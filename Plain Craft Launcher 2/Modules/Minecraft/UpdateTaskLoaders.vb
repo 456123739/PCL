@@ -16,7 +16,9 @@ Public Class UpdateApplyTask
     Public Property Failure As Exception
 
     Public Sub New(Plan As UpdatePlan, Session As UpdateSession)
-        MyBase.New("应用更新", AddressOf Run)
+        MyBase.New()
+        Me.Name = "应用更新"
+        Me.LoadDelegate = AddressOf Run
         _plan = Plan
         _session = Session
     End Sub
