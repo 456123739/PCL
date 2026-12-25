@@ -1,4 +1,6 @@
 Imports System.Windows.Automation
+Imports System.Windows.Automation.Peers
+Imports System.Windows.Automation.Provider
 Imports System.Windows.Markup
 
 <ContentProperty("Inlines")>
@@ -180,8 +182,12 @@ Public Class MyButton
     Private Sub Button_KeyDown(sender As Object, e As KeyEventArgs) Handles Me.KeyDown
         If e.IsRepeat OrElse (e.Key <> Key.Space AndAlso e.Key <> Key.Enter) Then Return
         e.Handled = True
-        Logger.Info($"键盘按下按钮：{Text}")
-        RaiseEvent Click(sender, New MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left))
+        PerformClick()
+    End Sub
+
+    Friend Sub PerformClick()
+        Logger.Info($"键盘或辅助功能触发按钮：{Text}")
+        RaiseEvent Click(Me, New MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left))
         RaiseCustomEvent()
     End Sub
 
@@ -192,5 +198,48 @@ Public Class MyButton
     Private Sub Button_LostFocus() Handles Me.LostFocus
         PanBack.SetResourceReference(Border.BorderBrushProperty, "ColorBrushSemiTransparent")
     End Sub
+
+    Protected Overrides Function OnCreateAutomationPeer() As AutomationPeer
+        Return New MyButtonAutomationPeer(Me)
+    End Function
+
+    Private NotInheritable Class MyButtonAutomationPeer
+        Inherits FrameworkElementAutomationPeer
+        Implements IInvokeProvider
+
+        Private ReadOnly _owner As MyButton
+
+        Public Sub New(Owner As MyButton)
+            MyBase.New(Owner)
+            _owner = Owner
+        End Sub
+
+        Protected Overrides Function GetAutomationControlTypeCore() As AutomationControlType
+            Return AutomationControlType.Button
+        End Function
+
+        Protected Overrides Function GetClassNameCore() As String
+            Return "MyButton"
+        End Function
+
+        Protected Overrides Function GetNameCore() As String
+            Dim Name = MyBase.GetNameCore()
+            If String.IsNullOrEmpty(Name) Then Return If(_owner.Text, "")
+            Return Name
+        End Function
+
+        Protected Overrides Function IsEnabledCore() As Boolean
+            Return _owner.IsEnabled
+        End Function
+
+        Public Sub Invoke() Implements IInvokeProvider.Invoke
+            _owner.PerformClick()
+        End Sub
+
+        Protected Overrides Function GetPatternCore(Pattern As PatternInterface) As Object
+            If Pattern = PatternInterface.Invoke Then Return Me
+            Return MyBase.GetPatternCore(Pattern)
+        End Function
+    End Class
 
 End Class

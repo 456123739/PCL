@@ -15,6 +15,8 @@ public sealed class TestHttpServer : IDisposable {
     private sealed class Route {
         public byte[] Data;
         public bool SupportsRange;
+        public bool FlakyRange;
+        public int Requests;
     }
 
     public TestHttpServer() {
@@ -30,8 +32,8 @@ public sealed class TestHttpServer : IDisposable {
     public int FullRequests;
     public int NotFoundRequests;
 
-    public void AddRoute(string path, byte[] data, bool supportsRange) {
-        lock (_gate) _routes[path] = new Route { Data = data, SupportsRange = supportsRange };
+    public void AddRoute(string path, byte[] data, bool supportsRange, bool flakyRange = false) {
+        lock (_gate) _routes[path] = new Route { Data = data, SupportsRange = supportsRange, FlakyRange = flakyRange };
     }
 
     public void ResetCounts() {
@@ -74,9 +76,13 @@ public sealed class TestHttpServer : IDisposable {
                     Interlocked.Increment(ref NotFoundRequests);
                     Write(stream, 404, "Not Found", Array.Empty<byte>(), null);
                     return;
-                }
-                byte[] data = route.Data;
-                if (rangeHeader != null && route.SupportsRange) {
+                 }
+                 byte[] data = route.Data;
+                 if (route.FlakyRange && Interlocked.Increment(ref route.Requests) > 1) {
+                     Write(stream, 500, "Flaky Range Source", Array.Empty<byte>(), null);
+                     return;
+                 }
+                 if (rangeHeader != null && route.SupportsRange) {
                     Interlocked.Increment(ref RangeRequests);
                     if (!TryParseRange(rangeHeader, data.Length, out int start, out int end)) {
                         Write(stream, 416, "Range Not Satisfiable", Array.Empty<byte>(), "bytes */" + data.Length);

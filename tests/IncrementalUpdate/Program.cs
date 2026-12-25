@@ -216,6 +216,7 @@ finally { Clean(planRoot); }
     server.AddRoute("/full", remoteBytes, false);
     server.AddRoute("/bad-full", remoteBytes.Select((b, i) => i == 600 ? (byte)(b ^ 0x40) : b).ToArray(), false);
     server.AddRoute("/good-full", remoteBytes, false);
+    server.AddRoute("/flaky-range", remoteBytes, true, true);
     server.AddRoute("/tampered-range", remoteBytes.Select((b, i) => i == 600 ? (byte)(b ^ 0x40) : b).ToArray(), true);
 
     using (UpdatePackage remote = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/range" }, remoteSha1, remoteBytes.Length)) {
@@ -238,6 +239,11 @@ finally { Clean(planRoot); }
 
     using (UpdatePackage mirrorFallback = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/bad-full", server.BaseUrl + "/good-full" }, remoteSha1, remoteBytes.Length)) {
         Check(mirrorFallback.Info.PackageHashVerified && mirrorFallback.HasSignature, "full fallback tries the next mirror after hash failure");
+    }
+
+    using (UpdatePackage mixedFallback = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/flaky-range", server.BaseUrl + "/full" }, remoteSha1, remoteBytes.Length)) {
+        Check(mixedFallback.HasSignature && mixedFallback.Info.PackageHashVerified && !mixedFallback.Info.UsedRangeReads,
+            "failed Range source falls back to a verified full-download mirror");
     }
 
     foreach (string algorithm in new[] { "md5", "sha256", "sha512" }) {
@@ -608,6 +614,17 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
     bool rejected = false;
     try { using Eapk2PackageReader bomb = new(source, ownsSource: false); } catch (InvalidDataException) { rejected = true; }
     Check(rejected, "EAPK2 unused entries cannot inflate block raw budget");
+}
+{
+    using FileRandomAccessSource source = new(Fixture("eapk2_chunk_replay.eapack"));
+    using Eapk2PackageReader replay = new(source, ownsSource: false);
+    replay.ResetDecompressionBudget();
+    bool rejected = false;
+    try {
+        using Stream input = replay.OpenLogical(replay.Entries[0]);
+        input.CopyTo(Stream.Null);
+    } catch (InvalidDataException) { rejected = true; }
+    Check(rejected, "EAPK2 alternating repeated blocks cannot bypass runtime decompression budget");
 }
 
 // EAPK2 has no CRC32 semantics: signed content can omit per-entry SHA1, unsigned content must fail closed.

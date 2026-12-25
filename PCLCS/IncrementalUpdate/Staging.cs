@@ -19,6 +19,7 @@ public static class UpdateStager {
         if (plan == null) throw new ArgumentNullException(nameof(plan));
         if (!plan.CanApply) throw new InvalidOperationException("更新计划包含错误：" + string.Join("；", plan.Errors.Take(3)));
         Dictionary<string, PlanEntry> selected = new(StringComparer.Ordinal);
+        package.ResetDecompressionBudget();
         foreach (PlanEntry entry in plan.Entries) {
             if (!entry.NeedsSource || entry.Target == null || entry.Target.Source != UpdateSourceKind.Package || entry.PackageEntry == null) continue;
             if (selected.ContainsKey(entry.PackageEntry.RawName)) throw new InvalidDataException("多个目标共用同一个包内条目：" + entry.PackageEntry.RawName);

@@ -1,4 +1,6 @@
 Imports System.Windows.Automation
+Imports System.Windows.Automation.Peers
+Imports System.Windows.Automation.Provider
 Imports System.Windows.Markup
 
 <ContentProperty("Inlines")>
@@ -229,6 +231,55 @@ Public Class MyCheckBox
     Private Sub Checkbox_LostFocus() Handles Me.LostFocus
         ShapeBorder.BorderThickness = New Thickness(1.1)
     End Sub
+
+    Protected Overrides Function OnCreateAutomationPeer() As AutomationPeer
+        Return New MyCheckBoxAutomationPeer(Me)
+    End Function
+
+    Private NotInheritable Class MyCheckBoxAutomationPeer
+        Inherits FrameworkElementAutomationPeer
+        Implements IToggleProvider
+
+        Private ReadOnly _owner As MyCheckBox
+
+        Public Sub New(Owner As MyCheckBox)
+            MyBase.New(Owner)
+            _owner = Owner
+        End Sub
+
+        Protected Overrides Function GetAutomationControlTypeCore() As AutomationControlType
+            Return AutomationControlType.CheckBox
+        End Function
+
+        Protected Overrides Function GetClassNameCore() As String
+            Return "MyCheckBox"
+        End Function
+
+        Protected Overrides Function GetNameCore() As String
+            Dim Name = MyBase.GetNameCore()
+            If String.IsNullOrEmpty(Name) Then Return If(_owner.Text, "")
+            Return Name
+        End Function
+
+        Protected Overrides Function IsEnabledCore() As Boolean
+            Return _owner.IsEnabled
+        End Function
+
+        Public ReadOnly Property ToggleState As ToggleState Implements IToggleProvider.ToggleState
+            Get
+                Return If(_owner.Checked, ToggleState.On, ToggleState.Off)
+            End Get
+        End Property
+
+        Public Sub Toggle() Implements IToggleProvider.Toggle
+            _owner.SetChecked(Not _owner.Checked, True)
+        End Sub
+
+        Protected Overrides Function GetPatternCore(Pattern As PatternInterface) As Object
+            If Pattern = PatternInterface.Toggle Then Return Me
+            Return MyBase.GetPatternCore(Pattern)
+        End Function
+    End Class
 
 #Region "设置"
 

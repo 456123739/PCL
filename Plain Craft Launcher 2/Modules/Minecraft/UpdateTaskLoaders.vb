@@ -52,6 +52,7 @@ Public Class DeferredCancelLoaderCombo(Of T)
     Inherits LoaderCombo(Of T)
 
     Private _cancelRequested As Integer
+    Private ReadOnly _stateGate As New Object()
 
     Public Sub New(Name As String, Loaders As IEnumerable(Of LoaderBase))
         MyBase.New(Name, Loaders)
@@ -59,21 +60,25 @@ Public Class DeferredCancelLoaderCombo(Of T)
 
     Public Overrides Sub Start(Optional Input As Object = Nothing, Optional IsForceRestart As Boolean = False)
         '取消可能发生在 Worker 尚未 Start 的 Waiting 窗口；此后不得再启动子任务。
-        If _cancelRequested = 1 Then
-            MyBase.Cancel()
-            Return
-        End If
-        MyBase.Start(Input, IsForceRestart)
+        SyncLock _stateGate
+            If _cancelRequested = 1 Then
+                MyBase.Cancel()
+                Return
+            End If
+            MyBase.Start(Input, IsForceRestart)
+        End SyncLock
     End Sub
 
     Public Overrides Sub Cancel()
-        If State <> LoadState.Loading AndAlso State <> LoadState.Waiting Then Return
-        If Interlocked.Exchange(_cancelRequested, 1) = 1 Then Return
-        If State = LoadState.Waiting Then
-            '直接进入取消终态；即使随后 Worker 调 Start，也会被上面的守卫拦下。
-            MyBase.Cancel()
-            Return
-        End If
+        SyncLock _stateGate
+            If State <> LoadState.Loading AndAlso State <> LoadState.Waiting Then Return
+            If Interlocked.Exchange(_cancelRequested, 1) = 1 Then Return
+            If State = LoadState.Waiting Then
+                '直接进入取消终态；即使随后 Worker 调 Start，也会被上面的守卫拦下。
+                MyBase.Cancel()
+                Return
+            End If
+        End SyncLock
         RunInThread(
         Sub()
             For Each Loader In Loaders
@@ -86,6 +91,12 @@ Public Class DeferredCancelLoaderCombo(Of T)
                 If Not Loaders.Any(Function(Loader) Loader.State = LoadState.Loading) Then Exit Do
                 Thread.Sleep(20)
             Loop
+            Thread.Sleep(25)
+            Dim FailedLoader = Loaders.FirstOrDefault(Function(Loader) Loader.State = LoadState.Failed)
+            If FailedLoader IsNot Nothing Then
+                MyBase.Failed(New Exception(FailedLoader.Name & "失败", FailedLoader.Error))
+                Return
+            End If
             If State <> LoadState.Loading Then Return
             If Loaders.All(Function(Loader) Loader.State = LoadState.Finished) Then
                 State = LoadState.Finished
@@ -93,5 +104,16 @@ Public Class DeferredCancelLoaderCombo(Of T)
                 MyBase.Cancel()
             End If
         End Sub)
+    End Sub
+
+    Public Overrides Sub Failed(Ex As Exception)
+        '取消竞态中若子任务最后失败（例如回滚失败），不能把组合继续显示为“已取消”。
+        If State = LoadState.Canceled Then
+            [Error] = Ex
+            State = LoadState.Failed
+            FrmMain.BtnExtraDownload.ShowRefresh()
+            Return
+        End If
+        MyBase.Failed(Ex)
     End Sub
 End Class

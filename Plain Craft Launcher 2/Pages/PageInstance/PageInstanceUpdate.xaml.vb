@@ -1,4 +1,5 @@
 Imports System.Windows.Automation
+Imports System.Windows.Input
 Imports PCLCS.IncrementalUpdate
 
 Public Class PageInstanceUpdate
@@ -14,11 +15,16 @@ Public Class PageInstanceUpdate
     Private _successPath As String
     Private _updatingPolicyUi As Boolean
     Private _rebuildRequested As Boolean
+    Private _policyVersion As Long
+    Private _planPolicyVersion As Long
+    Private _policyEditing As Boolean
+    Private _pendingApplyClick As Boolean
     Private _loadersReady As Boolean
 
     Private Class PlanBuildInput
         Public Session As UpdateSession
         Public Policies As UpdatePolicySet
+        Public Version As Long
     End Class
 
     Private Sub PageInstanceUpdate_Initialized(sender As Object, e As EventArgs) Handles Me.Initialized
@@ -76,6 +82,8 @@ Public Class PageInstanceUpdate
             DisposeSessionSafe(_session)
             _session = Nothing
         End If
+        _pendingApplyClick = False
+        _policyEditing = False
         If _request IsNot Nothing AndAlso PathUtils.IsSame(_request.Instance.PathVersion, NewInstance.PathVersion) Then _request = Nothing
         Dim Message As String
         If Report Is Nothing Then
@@ -124,6 +132,10 @@ Public Class PageInstanceUpdate
             _successPath = Nothing
         End If
         _rebuildRequested = False
+        _pendingApplyClick = False
+        _policyEditing = False
+        _policyVersion = 0
+        _planPolicyVersion = 0
         If _session IsNot Nothing Then
             DisposeSessionSafe(_session)
             _session = Nothing
@@ -184,6 +196,10 @@ Public Class PageInstanceUpdate
                 End If
                 _session = Task.Output
                 _request = _session.Request
+                _policyVersion = 0
+                _planPolicyVersion = 0
+                _policyEditing = False
+                _pendingApplyClick = False
                 ShowPlan(True)
             Case LoadState.Failed
                 If Task.Input IsNot _request Then Return
@@ -211,36 +227,52 @@ Public Class PageInstanceUpdate
         Dim Task = CType(Loader, LoaderTask(Of PlanBuildInput, UpdatePlan))
         Dim Input = Task.Input
         Dim IsCurrent = Input IsNot Nothing AndAlso Input.Session Is _session AndAlso _session IsNot Nothing
+        Dim AppliedOutput As Boolean = False
         LoadRebuilding.Visibility = If(NewState = LoadState.Loading, Visibility.Visible, Visibility.Collapsed)
         Select Case NewState
             Case LoadState.Loading
                 If IsCurrent Then
                     LabPlanStatus.Text = "正在按当前策略重新计算…"
-                    BtnApply.IsEnabled = False
                 End If
             Case LoadState.Finished
-                If IsCurrent AndAlso Task.Output IsNot Nothing AndAlso Not _rebuildRequested Then
+                If IsCurrent AndAlso Task.Output IsNot Nothing AndAlso Input.Version = _policyVersion AndAlso
+                   Not _rebuildRequested AndAlso Not _policyEditing Then
                     Dim OldPlan = _session.Plan
                     _session.Plan = Task.Output
                     _session.Policies = Task.Output.Policies
+                    _planPolicyVersion = Input.Version
+                    AppliedOutput = True
                     If OldPlan IsNot Nothing AndAlso Not PathUtils.IsSame(OldPlan.StageDirectory, Task.Output.StageDirectory) Then UpdateStager.ClearStage(OldPlan)
                     ShowPlan(False)
                     If Task.Output.CanApply AndAlso (Task.Output.AddCount + Task.Output.ModifyCount + Task.Output.DeleteCount) > 0 Then
                         LabPlanStatus.Text = "已按当前策略重新计算完成。"
                     End If
+                ElseIf IsCurrent Then
+                    _rebuildRequested = True
                 End If
             Case LoadState.Failed
                 If IsCurrent Then
                     LabPlanStatus.Text = "策略重新计算失败：" & If(Task.Error Is Nothing, "未知错误", Task.Error.GetDisplay(True))
                     BtnApply.IsEnabled = False
+                    _pendingApplyClick = False
                 End If
             Case LoadState.Canceled
         End Select
-        If _rebuildRequested AndAlso _session IsNot Nothing AndAlso NewState <> LoadState.Loading Then
+        If AppliedOutput AndAlso _pendingApplyClick AndAlso Not _policyEditing Then
+            Dispatcher.BeginInvoke(New Action(AddressOf ContinuePendingApply))
+        ElseIf _rebuildRequested AndAlso _session IsNot Nothing AndAlso NewState <> LoadState.Loading AndAlso Not _policyEditing Then
             _rebuildRequested = False
             StartPolicyRebuild()
         End If
         TryDisposePendingSessions()
+    End Sub
+
+    Private Sub ContinuePendingApply()
+        If Not _pendingApplyClick Then Return
+        If _session Is Nothing OrElse BuildLoader.State = LoadState.Loading OrElse _policyEditing OrElse
+           _policyVersion <> _planPolicyVersion Then Return
+        _pendingApplyClick = False
+        BtnApply_Click(Nothing, Nothing)
     End Sub
 
     Private Sub TryDisposePendingSessions()
@@ -287,6 +319,10 @@ Public Class PageInstanceUpdate
             _successPath = Nothing
         End If
         _rebuildRequested = False
+        _pendingApplyClick = False
+        _policyEditing = False
+        _policyVersion = 0
+        _planPolicyVersion = 0
         If AnalyzeLoader IsNot Nothing AndAlso AnalyzeLoader.State = LoadState.Loading Then AnalyzeLoader.Cancel()
         If _session IsNot Nothing Then
             DisposeSessionSafe(_session)
@@ -492,12 +528,14 @@ Public Class PageInstanceUpdate
             HintPathStrategies.Visibility = Visibility.Collapsed
         End If
 
-        BtnApply.IsEnabled = Plan.CanApply AndAlso (Plan.AddCount + Plan.ModifyCount + Plan.DeleteCount) > 0 AndAlso
-                             BuildLoader.State <> LoadState.Loading AndAlso Not Session.KeepAlive
+        Dim Rebuilding = BuildLoader.State = LoadState.Loading OrElse _policyVersion <> _planPolicyVersion OrElse
+                         _rebuildRequested OrElse _policyEditing
+        BtnApply.IsEnabled = Not Session.KeepAlive AndAlso BuildLoader.State <> LoadState.Failed AndAlso
+                             ((Plan.CanApply AndAlso (Plan.AddCount + Plan.ModifyCount + Plan.DeleteCount) > 0) OrElse Rebuilding)
         If Session.KeepAlive Then
             LabPlanStatus.Text = "更新正在后台应用，完成后会自动刷新当前版本。"
-        ElseIf BuildLoader.State = LoadState.Loading Then
-            LabPlanStatus.Text = "正在按最新策略重新计算，完成前不能应用旧计划。"
+        ElseIf Rebuilding Then
+            LabPlanStatus.Text = "正在按最新策略重新计算，完成后会应用最新计划。"
         ElseIf Plan.CanApply AndAlso (Plan.AddCount + Plan.ModifyCount + Plan.DeleteCount) = 0 Then
             LabPlanStatus.Text = "当前已是最新内容，没有需要写入的文件。"
         ElseIf Plan.Errors.Count > 0 Then
@@ -509,6 +547,17 @@ Public Class PageInstanceUpdate
     End Sub
 
     Private Sub BuildPolicyRows(Policies As UpdatePolicySet)
+        Dim FocusKey As String = Nothing
+        Dim FocusKind As String = Nothing
+        Dim Focused = TryCast(Keyboard.FocusedElement, FrameworkElement)
+        If Focused IsNot Nothing AndAlso PanPolicies.IsAncestorOf(Focused) AndAlso Focused.Tag IsNot Nothing Then
+            If TypeOf Focused Is MyCheckBox Then
+                FocusKind = "check"
+            ElseIf TypeOf Focused Is MyComboBox Then
+                FocusKind = "combo"
+            End If
+            If FocusKind IsNot Nothing Then FocusKey = Focused.Tag.ToString()
+        End If
         _updatingPolicyUi = True
         PanPolicies.Children.Clear()
         For Each Group In Policies.Groups.Values.OrderBy(Function(G) GroupSortOrder(G.Key)).ThenBy(Function(G) G.Key).ToList()
@@ -517,7 +566,8 @@ Public Class PageInstanceUpdate
                 .Checked = Group.Enabled,
                 .VerticalAlignment = VerticalAlignment.Center,
                 .Margin = New Thickness(0, 0, 8, 0),
-                .ToolTip = GroupTitle(Group.Key)
+                .ToolTip = GroupTitle(Group.Key),
+                .Tag = Group.Key
             }
             CurrentCheck.LabText.TextWrapping = TextWrapping.Wrap
             Dim CurrentCombo As New MyComboBox With {
@@ -525,7 +575,8 @@ Public Class PageInstanceUpdate
                 .Height = 28,
                 .HorizontalAlignment = HorizontalAlignment.Right,
                 .VerticalAlignment = VerticalAlignment.Center,
-                .ToolTip = GroupTitle(Group.Key) & " 更新策略"
+                .ToolTip = GroupTitle(Group.Key) & " 更新策略",
+                .Tag = Group.Key
             }
             AutomationProperties.SetName(CurrentCombo, GroupTitle(Group.Key) & " 更新策略")
             Dim Strategies = UpdatePlanner.GetStrategyList(Group.Key).ToList()
@@ -555,6 +606,7 @@ Public Class PageInstanceUpdate
                 Dim CurrentGroup As PolicyGroup = Nothing
                 If Not _session.Policies.Groups.TryGetValue(GroupKey, CurrentGroup) Then Return
                 CurrentGroup.Enabled = CurrentCheck.Checked
+                MarkPolicyChanged()
                 StartPolicyRebuild()
             End Sub
             Dim PolicyDirty As Boolean = False
@@ -568,38 +620,86 @@ Public Class PageInstanceUpdate
                 Dim CurrentGroup As PolicyGroup = Nothing
                 If Not _session.Policies.Groups.TryGetValue(GroupKey, CurrentGroup) Then Return
                 CurrentGroup.Strategy = SelectedStrategy
+                MarkPolicyChanged()
                 PolicyDirty = True
-                '下拉展开或键盘仍聚焦时不要销毁控件；关闭下拉或离开焦点后统一重算。
-                If Not CurrentCombo.IsDropDownOpen AndAlso Not CurrentCombo.IsKeyboardFocusWithin Then
+                ' 下拉展开或键盘仍聚焦时不要销毁控件；关闭下拉或离开焦点后统一重算。
+                If CurrentCombo.IsDropDownOpen OrElse CurrentCombo.IsKeyboardFocusWithin Then
+                    _policyEditing = True
+                    _rebuildRequested = True
+                    LabPlanStatus.Text = "策略已修改，关闭下拉或离开控件后重新计算。"
+                Else
+                    _policyEditing = False
                     PolicyDirty = False
                     StartPolicyRebuild()
                 End If
             End Sub
+            AddHandler CurrentCombo.GotKeyboardFocus,
+            Sub()
+                If Not _updatingPolicyUi Then _policyEditing = True
+            End Sub
+            AddHandler CurrentCombo.DropDownOpened,
+            Sub()
+                If Not _updatingPolicyUi Then _policyEditing = True
+            End Sub
             AddHandler CurrentCombo.DropDownClosed,
             Sub()
-                If Not PolicyDirty Then Return
-                PolicyDirty = False
-                StartPolicyRebuild()
+                _policyEditing = False
+                If PolicyDirty OrElse _rebuildRequested Then
+                    PolicyDirty = False
+                    StartPolicyRebuild()
+                End If
             End Sub
             AddHandler CurrentCombo.LostFocus,
             Sub()
-                If Not PolicyDirty OrElse CurrentCombo.IsDropDownOpen Then Return
-                PolicyDirty = False
-                StartPolicyRebuild()
+                If CurrentCombo.IsDropDownOpen Then Return
+                _policyEditing = False
+                If PolicyDirty OrElse _rebuildRequested Then
+                    PolicyDirty = False
+                    StartPolicyRebuild()
+                End If
             End Sub
         Next
         _updatingPolicyUi = False
+        If FocusKey IsNot Nothing Then
+            Dispatcher.BeginInvoke(New Action(
+            Sub()
+                For Each RowObj In PanPolicies.Children
+                    Dim Row = TryCast(RowObj, Grid)
+                    If Row Is Nothing Then Continue For
+                    For Each Child In Row.Children
+                        Dim Element = TryCast(Child, FrameworkElement)
+                        If Element Is Nothing OrElse Element.Tag Is Nothing Then Continue For
+                        If Not String.Equals(Element.Tag.ToString(), FocusKey, StringComparison.Ordinal) Then Continue For
+                        If FocusKind = "check" AndAlso TypeOf Element Is MyCheckBox Then
+                            CType(Element, MyCheckBox).Focus()
+                            Return
+                        End If
+                        If FocusKind = "combo" AndAlso TypeOf Element Is MyComboBox Then
+                            CType(Element, MyComboBox).Focus()
+                            Return
+                        End If
+                    Next
+                Next
+            End Sub))
+        End If
+    End Sub
+
+    Private Sub MarkPolicyChanged()
+        _policyVersion += 1
+        If _session IsNot Nothing AndAlso Not _session.KeepAlive Then BtnApply.IsEnabled = True
     End Sub
 
     Private Sub InitialDeleteChanged(Sender As Object, ByUser As Boolean)
         If _updatingPolicyUi OrElse Not ByUser OrElse _session Is Nothing Then Return
         _session.Policies.AllowInitialDelete = CheckInitialDelete.Checked
+        MarkPolicyChanged()
         StartPolicyRebuild()
     End Sub
 
     Private Sub MapExtractChanged(Sender As Object, ByUser As Boolean)
         If _updatingPolicyUi OrElse Not ByUser OrElse _session Is Nothing Then Return
         _session.Policies.MapExtract = CheckMapExtract.Checked
+        MarkPolicyChanged()
         StartPolicyRebuild()
     End Sub
 
@@ -686,19 +786,23 @@ Public Class PageInstanceUpdate
             Return
         End If
         If _updatingPolicyUi Then Return
+        If _policyEditing Then
+            _rebuildRequested = True
+            LabPlanStatus.Text = "策略选择提交后重新计算…"
+            Return
+        End If
         If BuildLoader.State = LoadState.Loading Then
             _rebuildRequested = True
             LabPlanStatus.Text = "正在重新计算，完成后会按最新策略再计算一次…"
-            BtnApply.IsEnabled = False
             Return
         End If
         _rebuildRequested = False
         Dim Input As New PlanBuildInput With {
             .Session = _session,
-            .Policies = ClonePolicies(_session.Policies)
+            .Policies = ClonePolicies(_session.Policies),
+            .Version = _policyVersion
         }
         LabPlanStatus.Text = "正在按当前策略重新计算…"
-        BtnApply.IsEnabled = False
         BuildLoader.Start(Input, IsForceRestart:=True)
     End Sub
 
@@ -794,8 +898,11 @@ Public Class PageInstanceUpdate
             Hint("更新正在后台应用，请等待任务完成。", HintType.Blue)
             Return
         End If
-        If BuildLoader.State = LoadState.Loading Then
-            Hint("请等待更新策略重新计算完成。", HintType.Red)
+        If BuildLoader.State = LoadState.Loading OrElse _rebuildRequested OrElse _policyEditing OrElse
+           _policyVersion <> _planPolicyVersion Then
+            _pendingApplyClick = True
+            Hint("正在等待最新策略计算完成，完成后将继续应用。", HintType.Blue)
+            If BuildLoader.State <> LoadState.Loading AndAlso Not _policyEditing Then StartPolicyRebuild()
             Return
         End If
         Dim Session = _session

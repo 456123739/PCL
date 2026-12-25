@@ -496,8 +496,22 @@ public sealed class UpdatePackage : IDisposable {
     }
 
     internal Stream OpenLogical(PackageEntry entry) {
+        SyncRemoteIntegrity();
         if (_eapk != null) return _eapk.OpenLogical(entry);
         return _zip.OpenLogical(entry);
+    }
+
+    internal void ResetDecompressionBudget() => _eapk?.ResetDecompressionBudget();
+
+    private void SyncRemoteIntegrity() {
+        if (_source is not HttpRangeSource remoteSource) return;
+        Info.UsedRangeReads = !remoteSource.UsedFullDownload;
+        if (remoteSource.UsedFullDownload && !string.IsNullOrEmpty(Info.ExpectedPackageHash)) {
+            Info.PackageHashVerified = true;
+            Info.PackageSha1 = Info.ExpectedPackageHash.Length == 40 ? Info.ExpectedPackageHash : remoteSource.ComputedSha1;
+            Info.Warnings.RemoveAll(w => w.Contains("HTTP Range 分段读取"));
+            if (!Info.Warnings.Any(w => w.Contains("分段读取失败"))) Info.Warnings.Add("在线分段读取失败，已回退完整更新包并校验。");
+        }
     }
 
     internal byte[] ReadEntry(PackageEntry entry, long maxBytes = 64L << 20) {

@@ -32,6 +32,7 @@ public sealed class Eapk2PackageReader : IDisposable {
     private int _blockSize = 64 << 20;
     private int _cacheIndex = -1;
     private byte[] _cache;
+    private long _decompressedBytes;
 
     public Eapk2PackageReader(IRandomAccessSource source, bool ownsSource = true) {
         _source = source ?? throw new ArgumentNullException(nameof(source));
@@ -60,6 +61,11 @@ public sealed class Eapk2PackageReader : IDisposable {
         source.Read(0, head, 0, head.Length);
         for (int i = 0; i < Magic.Length; i++) if (head[i] != Magic[i]) return false;
         return true;
+    }
+
+    /// <summary>每次暂存/验签开始前重置运行预算；重试不会继承上一次已完成的读取量。</summary>
+    internal void ResetDecompressionBudget() {
+        _decompressedBytes = 0;
     }
 
     private void ReadHeader() {
@@ -215,6 +221,11 @@ public sealed class Eapk2PackageReader : IDisposable {
         if (_cacheIndex == index && _cache != null) return _cache;
         (int comp, int raw) = _blocks[index];
         if (comp > MaxBlockComp || raw > MaxBlockRaw) throw new InvalidDataException("EAPK2 块超出上限");
+        long nextBytes = _decompressedBytes + raw;
+        long allowedExpansion = _source.Length > long.MaxValue / 2048 ? long.MaxValue : _source.Length * 2048;
+        if (nextBytes > MaxTotalBlockRaw || nextBytes > Math.Max(64L << 20, allowedExpansion))
+            throw new InvalidDataException("EAPK2 实际累计解压量超出预算（可能存在交替重复引用块）");
+        _decompressedBytes = nextBytes;
         byte[] input = new byte[comp];
         _source.Read(_blockOffsets[index], input, 0, comp);
         byte[] output = NativeCodecs.ZstdDecompress(input, raw);

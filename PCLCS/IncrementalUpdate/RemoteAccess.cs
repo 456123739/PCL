@@ -27,11 +27,12 @@ public sealed class HttpRangeSource : IRandomAccessSource {
     }
     private readonly IReadOnlyList<string> _urls;
     private readonly CancellationToken _cancellation;
-    private readonly bool _rangeMode;
+    private bool _rangeMode;
     private readonly long _length;
-    private readonly FileRandomAccessSource _fullSource;
-    private readonly string _tempPath;
+    private FileRandomAccessSource _fullSource;
+    private string _tempPath;
     private readonly string _expectedSha1;
+    private readonly Action<long, long> _progress;
     private readonly object _cacheLock = new();
     private long _cacheStart = -1;
     private byte[] _cache;
@@ -41,6 +42,7 @@ public sealed class HttpRangeSource : IRandomAccessSource {
         _urls = urls;
         _expectedSha1 = expectedSha1;
         _cancellation = cancellation;
+        _progress = progress;
         DownloadResult result = Probe(urls, expectedSize, expectedSha1, progress, cancellation);
         _rangeMode = result.RangeMode;
         _length = result.Length;
@@ -106,6 +108,32 @@ public sealed class HttpRangeSource : IRandomAccessSource {
                 }
             }
         }
+        // Range 源可能在探针后失效，或后续镜像只支持完整 GET；逐个尝试整包并校验。
+        foreach (string url in _urls) {
+            DownloadResult fallback = null;
+            try {
+                fallback = DownloadFull(url, _length, _expectedSha1, _progress, _cancellation);
+                if (fallback.Length != _length) throw new InvalidDataException("整包回退后的更新包大小与 Range 记录不符");
+                fallback.FullSource.Read(offset, buffer, bufferOffset, count);
+                _fullSource = fallback.FullSource;
+                _tempPath = fallback.TempPath;
+                _rangeMode = false;
+                ComputedSha1 = fallback.ComputedSha1;
+                fallback = null; // 文件所有权已移交给当前源
+                return;
+            } catch (OperationCanceledException) {
+                throw;
+            } catch (ThreadInterruptedException) {
+                throw;
+            } catch (Exception ex) {
+                last = ex;
+            } finally {
+                if (fallback != null) {
+                    fallback.FullSource?.Dispose();
+                    try { if (!string.IsNullOrEmpty(fallback.TempPath)) File.Delete(fallback.TempPath); } catch { }
+                }
+            }
+        }
         throw new InvalidDataException("读取远程更新包失败：" + (last?.Message ?? "未知网络错误"), last);
     }
 
@@ -135,6 +163,7 @@ public sealed class HttpRangeSource : IRandomAccessSource {
     private static DownloadResult Probe(IReadOnlyList<string> urls, long expectedSize, string expectedSha1, Action<long, long> progress, CancellationToken cancellation) {
         Exception last = null;
         List<string> fullCandidates = new();
+        DownloadResult rangeResult = null;
         foreach (string url in urls) {
             try {
                 using HttpRequestMessage request = new(HttpMethod.Get, url);
@@ -146,7 +175,8 @@ public sealed class HttpRangeSource : IRandomAccessSource {
                 if (status == 206) {
                     long total = ParseContentRangeTotal(response.Content.Headers.ContentRange);
                     if (expectedSize > 0 && expectedSize != total) throw new InvalidDataException($"更新包大小与资源记录不符：预期 {expectedSize}，实际 {total}");
-                    return new DownloadResult { RangeMode = true, Length = total };
+                    if (rangeResult == null) rangeResult = new DownloadResult { RangeMode = true, Length = total };
+                    continue;
                 }
                 if (status == 200) {
                     // 先记下这个源，继续尝试其余镜像是否支持 Range；全部不支持时才整包回退。
@@ -162,23 +192,10 @@ public sealed class HttpRangeSource : IRandomAccessSource {
                 last = ex;
             }
         }
+        if (rangeResult != null) return rangeResult;
         foreach (string fullCandidate in fullCandidates) {
             try {
-                // 忽略 Range 的服务器：整包落到临时文件。虽然不能省网络，但仍可继续用同一套增量计划。
-                string temp = Path.Combine(Path.GetTempPath(), "pcl-update-" + Guid.NewGuid().ToString("N") + ".part");
-                try {
-                    using HttpRequestMessage request = new(HttpMethod.Get, fullCandidate);
-                    request.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
-                    AddApiKey(request, fullCandidate);
-                    using HttpResponseMessage response = Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).GetAwaiter().GetResult();
-                    int status = (int)response.StatusCode;
-                    if (status != 200) throw new InvalidDataException($"更新包服务器返回状态 {status}：{fullCandidate}");
-                    long length = SaveFull(response, temp, expectedSize, expectedSha1, progress, cancellation, out string computedSha1);
-                    return new DownloadResult { RangeMode = false, Length = length, TempPath = temp, FullSource = new FileRandomAccessSource(temp), ComputedSha1 = computedSha1 };
-                } catch {
-                    try { File.Delete(temp); } catch { }
-                    throw;
-                }
+                return DownloadFull(fullCandidate, expectedSize, expectedSha1, progress, cancellation);
             } catch (OperationCanceledException) {
                 throw;
             } catch (ThreadInterruptedException) {
@@ -188,6 +205,24 @@ public sealed class HttpRangeSource : IRandomAccessSource {
             }
         }
         throw new InvalidDataException("无法访问在线更新包：" + (last?.Message ?? "未知网络错误"), last);
+    }
+
+    private static DownloadResult DownloadFull(string url, long expectedSize, string expectedSha1, Action<long, long> progress, CancellationToken cancellation) {
+        // 整包落到独立临时文件；失败时清理，随后可继续尝试其他镜像。
+        string temp = Path.Combine(Path.GetTempPath(), "pcl-update-" + Guid.NewGuid().ToString("N") + ".part");
+        try {
+            using HttpRequestMessage request = new(HttpMethod.Get, url);
+            request.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
+            AddApiKey(request, url);
+            using HttpResponseMessage response = Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).GetAwaiter().GetResult();
+            int status = (int)response.StatusCode;
+            if (status != 200) throw new InvalidDataException($"更新包服务器返回状态 {status}：{url}");
+            long length = SaveFull(response, temp, expectedSize, expectedSha1, progress, cancellation, out string computedSha1);
+            return new DownloadResult { RangeMode = false, Length = length, TempPath = temp, FullSource = new FileRandomAccessSource(temp), ComputedSha1 = computedSha1 };
+        } catch {
+            try { File.Delete(temp); } catch { }
+            throw;
+        }
     }
 
     private static void AddApiKey(HttpRequestMessage request, string url) {
