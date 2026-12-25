@@ -663,19 +663,19 @@ Public Class PageInstanceUpdate
         If FocusKey IsNot Nothing Then
             Dispatcher.BeginInvoke(New Action(
             Sub()
-                For Each RowObj In PanPolicies.Children
-                    Dim Row = TryCast(RowObj, Grid)
-                    If Row Is Nothing Then Continue For
-                    For Each Child In Row.Children
-                        Dim Element = TryCast(Child, FrameworkElement)
-                        If Element Is Nothing OrElse Element.Tag Is Nothing Then Continue For
-                        If Not String.Equals(Element.Tag.ToString(), FocusKey, StringComparison.Ordinal) Then Continue For
-                        If FocusKind = "check" AndAlso TypeOf Element Is MyCheckBox Then
-                            CType(Element, MyCheckBox).Focus()
+                For Each RowObject In PanPolicies.Children
+                    Dim RowGrid = TryCast(RowObject, Grid)
+                    If RowGrid Is Nothing Then Continue For
+                    For Each ControlObject In RowGrid.Children
+                        Dim PolicyControl = TryCast(ControlObject, FrameworkElement)
+                        If PolicyControl Is Nothing OrElse PolicyControl.Tag Is Nothing Then Continue For
+                        If Not String.Equals(PolicyControl.Tag.ToString(), FocusKey, StringComparison.Ordinal) Then Continue For
+                        If FocusKind = "check" AndAlso TypeOf PolicyControl Is MyCheckBox Then
+                            CType(PolicyControl, MyCheckBox).Focus()
                             Return
                         End If
-                        If FocusKind = "combo" AndAlso TypeOf Element Is MyComboBox Then
-                            CType(Element, MyComboBox).Focus()
+                        If FocusKind = "combo" AndAlso TypeOf PolicyControl Is MyComboBox Then
+                            CType(PolicyControl, MyComboBox).Focus()
                             Return
                         End If
                     Next
