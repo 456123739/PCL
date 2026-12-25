@@ -5,12 +5,14 @@ on:
       - 'Plain Craft Launcher 2/**'
       - 'PCLCS/**'
       - 'tests/IncrementalUpdate/**'
+      - 'Tools/PCLPatcher/**'
       - '.github/workflows/**'
   pull_request:
     paths:
       - 'Plain Craft Launcher 2/**'
       - 'PCLCS/**'
       - 'tests/IncrementalUpdate/**'
+      - 'Tools/PCLPatcher/**'
       - '.github/workflows/**'
   workflow_dispatch:
 
@@ -79,6 +81,56 @@ jobs:
 
     - name: Build
       run: msbuild "Plain Craft Launcher 2\Plain Craft Launcher 2.vbproj" -p:Configuration=${{ matrix.configuration }}
+
+    - name: Build PCL Patcher
+      if: matrix.configuration == 'Release'
+      shell: pwsh
+      run: |
+        $pcl = "Plain Craft Launcher 2\obj\Release\Plain Craft Launcher 2.exe"
+        if (!(Test-Path $pcl)) { throw "PCL Release build output not found: $pcl" }
+        $payloadDir = "Tools\PCLPatcher\payload"
+        New-Item -ItemType Directory -Force $payloadDir | Out-Null
+        Copy-Item -LiteralPath $pcl -Destination (Join-Path $payloadDir "PCL.payload") -Force
+        $item = Get-Item -LiteralPath $pcl
+        $hash = (Get-FileHash -LiteralPath $pcl -Algorithm SHA256).Hash.ToLowerInvariant()
+        @(
+          "commit=$env:GITHUB_SHA",
+          "version=$($item.VersionInfo.FileVersion)",
+          "sha256=$hash",
+          "size=$($item.Length)",
+          "built=$((Get-Date).ToUniversalTime().ToString('o'))"
+        ) | Set-Content -LiteralPath (Join-Path $payloadDir "payload.info") -Encoding UTF8
+        dotnet build "Tools\PCLPatcher\PCLPatcher.csproj" -c Release
+
+    - name: Self-test PCL Patcher
+      if: matrix.configuration == 'Release'
+      shell: pwsh
+      run: |
+        $testDir = Join-Path $env:RUNNER_TEMP "PCLPatcherSelfTest-Input"
+        if (Test-Path $testDir) { Remove-Item $testDir -Recurse -Force }
+        New-Item -ItemType Directory -Force $testDir | Out-Null
+        Expand-Archive -Path "最新正式版.zip" -DestinationPath $testDir -Force
+        $target = Join-Path $testDir "Plain Craft Launcher 2.exe"
+        $lnk = Join-Path $testDir "PCL.lnk"
+        $shell = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut($lnk)
+        $shortcut.TargetPath = $target
+        $shortcut.WorkingDirectory = $testDir
+        $shortcut.Save()
+        $exe = "Tools\PCLPatcher\bin\Release\PCLPatcher.exe"
+        $report = Join-Path $env:RUNNER_TEMP "PCLPatcher-self-test.log"
+        if (Test-Path $report) { Remove-Item $report -Force }
+        $argList = @("--self-test", "`"$lnk`"", "`"$report`"")
+        $p = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru
+        if (Test-Path $report) { Get-Content -LiteralPath $report | ForEach-Object { Write-Host $_ } }
+        if ($p.ExitCode -ne 0) { throw "PCLPatcher self-test failed with exit code $($p.ExitCode)" }
+
+    - name: Upload PCL Patcher
+      if: matrix.configuration == 'Release'
+      uses: actions/upload-artifact@v7
+      with:
+        name: PCLPatcher ${{ env.describe }}
+        path: Tools\PCLPatcher\bin\Release\PCLPatcher.exe
 
     - name: Upload a Build Artifact
       uses: actions/upload-artifact@v7

@@ -8,6 +8,7 @@ Public Class PageOtherLeft
         If ItemHelp.Checked AndAlso Settings.Get(Of Boolean)("UiHiddenOtherHelp") Then IsHiddenPage = True
         If ItemAbout.Checked AndAlso Settings.Get(Of Boolean)("UiHiddenOtherAbout") Then IsHiddenPage = True
         If ItemTest.Checked AndAlso Settings.Get(Of Boolean)("UiHiddenOtherTest") Then IsHiddenPage = True
+        If ItemLog.Checked Then IsHiddenPage = False
         If PageSetupUI.HiddenForceShow Then IsHiddenPage = False
         '若页面错误，或尚未加载，则继续
         If IsLoad AndAlso Not IsHiddenPage Then Return
@@ -20,8 +21,10 @@ Public Class PageOtherLeft
             ItemHelp.SetChecked(True, False, False)
         ElseIf Not Settings.Get(Of Boolean)("UiHiddenOtherAbout") Then
             ItemAbout.SetChecked(True, False, False)
-        Else
+        ElseIf Not Settings.Get(Of Boolean)("UiHiddenOtherTest") Then
             ItemTest.SetChecked(True, False, False)
+        Else
+            ItemLog.SetChecked(True, False, False)
         End If
     End Sub
     Private Sub PageOtherLeft_Unloaded(sender As Object, e As RoutedEventArgs) Handles Me.Unloaded
@@ -41,15 +44,17 @@ Public Class PageOtherLeft
             PageID = FormMain.PageSubType.OtherHelp
         ElseIf Not Settings.Get(Of Boolean)("UiHiddenOtherAbout") Then
             PageID = FormMain.PageSubType.OtherAbout
-        Else
+        ElseIf Not Settings.Get(Of Boolean)("UiHiddenOtherTest") Then
             PageID = FormMain.PageSubType.OtherTest
+        Else
+            PageID = FormMain.PageSubType.OtherLog
         End If
     End Sub
 
     ''' <summary>
     ''' 勾选事件改变页面。
     ''' </summary>
-    Private Sub PageCheck(sender As FrameworkElement, e As RouteEventArgs) Handles ItemAbout.Check, ItemHelp.Check, ItemTest.Check
+    Private Sub PageCheck(sender As FrameworkElement, e As RouteEventArgs) Handles ItemAbout.Check, ItemHelp.Check, ItemTest.Check, ItemLog.Check
         '尚未初始化控件属性时，sender.Tag 为 Nothing，会导致切换到页面 0
         '若使用 IsLoaded，则会导致模拟点击不被执行（模拟点击切换页面时，控件的 IsLoaded 为 False）
         If sender.Tag IsNot Nothing Then PageChange(Val(sender.Tag))
@@ -67,6 +72,9 @@ Public Class PageOtherLeft
             Case FormMain.PageSubType.OtherTest
                 If FrmOtherTest Is Nothing Then FrmOtherTest = New PageOtherTest
                 Return FrmOtherTest
+            Case FormMain.PageSubType.OtherLog
+                If FrmOtherLog Is Nothing Then FrmOtherLog = New PageOtherLog
+                Return FrmOtherLog
             Case Else
                 Throw New Exception("未知的更多子页面种类：" & ID)
         End Select
@@ -115,6 +123,8 @@ Public Class PageOtherLeft
             Case FormMain.PageSubType.OtherHelp
                 RefreshHelp()
                 ItemHelp.Checked = True
+            Case FormMain.PageSubType.OtherLog
+                FrmOtherLog?.Refresh()
         End Select
         Hint("正在刷新……", Log:=False)
     End Sub

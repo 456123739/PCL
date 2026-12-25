@@ -69,8 +69,17 @@
 
 - `PCLCS/IncrementalUpdate/`：包模型、ZIP/EAPK2 reader、签名、计划、应用与检查点。
 - `Plain Craft Launcher 2/Modules/Minecraft/ModPackUpdate.vb`：PCL 任务与下载器适配。
+- `Plain Craft Launcher 2/Modules/Minecraft/UpdateRunLog.vb`：每次整合包更新的执行日志（文件落盘、PCL 主日志摘要、UI 事件）。
 - `Plain Craft Launcher 2/Pages/PageInstance/PageInstanceUpdate.xaml(.vb)`：更新页。
+- `Plain Craft Launcher 2/Pages/PageOther/PageOtherLog.xaml(.vb)`：运行日志页（PCL / Minecraft 日志）。
 - `Plain Craft Launcher 2/Pages/PageDownload/Resource/` 的搜索与详情页，以及 `PageDownloadLeft.xaml.vb`、`ModDownloadLib.vb`，增加在线更新入口、目标实例清理和共享目录锁适配。
+
+## 日志页与更新执行日志
+
+- “更多 → 日志”是独立日志页：PCL 日志读取 `PCL\Log1.txt`～`Log5.txt`；Minecraft 日志读取所选实例的 `logs\latest.log`、`logs\debug.log` 和最新 `crash-reports\*.txt`，并在存在本次启动监视器时提供“本次启动捕获（最近 500 行）”，用于查看 Log4j/游戏日志文件出现之前的早期 stdout。
+- 日志页只读取文件尾部（默认最近 256 KiB / 2000 行），以 `FileShare.ReadWrite | FileShare.Delete` 短时打开，不持有句柄；页面隐藏或离开时停止定时刷新。自动刷新只读取发生变化或轮转的文件，不整文件读、不反复写日志。启动监视器的 stdout/error 事件在 `BeginOutputReadLine` 之前挂接，避免丢失最早输出。
+- 每次整合包更新生成 `PCL\UpdateLogs\Update-<时间>.log`：记录目标实例、包来源、签名/哈希/Range 状态、策略版本、全部变更条目、各阶段开始/完成/失败、应用结果与警告、异常堆栈。关键摘要同时以 `[Update:<RunId>]` 写入 PCL 主日志。更新页提供“更新执行日志”卡片，显示最近日志并可复制/打开完整文件。
+- 应用更新时不再跳离更新页：更新页显示执行进度、当前阶段和已用时，阶段切换与约每 10% 进度写入日志；取消按钮会等待 `UpdateApplier` 完成回滚后才提交取消终态。阶段失败/取消后保留计划与日志，可重新计算或重试。
 
 ## 使用
 
@@ -82,7 +91,7 @@
 
 ## 验证
 
-核心测试位于 `tests/IncrementalUpdate`，覆盖包格式/签名/篡改、BLAKE2b 与校验向量、路径安全、ZIP/EAPK2 限制与伪报尺寸、交替重复引用块的累计解压预算、计划策略、首次删除 opt-in、地图事务/策略/回滚、受管清单、本地快照复核、跨进程锁、HTTP Range/整包回退（含 MD5/SHA256/SHA512、镜像切换与 Range 途中失效回退）和中断恢复失败阻塞。
+核心测试位于 `tests/IncrementalUpdate`，覆盖包格式/签名/篡改、BLAKE2b 与校验向量、路径安全、ZIP/EAPK2 限制与伪报尺寸、交替重复引用块的累计解压预算、计划策略、首次删除 opt-in、地图事务/策略/回滚、受管清单、本地快照复核、跨进程锁、HTTP Range/整包回退（含 MD5/SHA256/SHA512、镜像切换与 Range 途中失效回退）和中断恢复失败阻塞。Windows CI 还会运行 `PCLPatcher --self-test`，覆盖快捷方式解析、完整备份、原子覆盖、校验和还原。
 
 测试需要 **.NET 9 SDK** 和 zstd/zlib 原生库，必须从源码仓库根目录执行；可用 `PCL_ZSTD_LIB`、`PCL_ZLIB_LIB` 指定动态库。Linux 示例：
 

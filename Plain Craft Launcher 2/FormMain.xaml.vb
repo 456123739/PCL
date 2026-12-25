@@ -1255,6 +1255,10 @@ Public Class FormMain
         OtherHelp = 0
         OtherAbout = 1
         OtherTest = 2
+        ''' <summary>
+        ''' 日志页。数值与“更多”侧栏中的实际顺序保持一致。
+        ''' </summary>
+        OtherLog = 5
         InstanceOverall = 0
         InstanceSetup = 1
         InstanceModify = 2
