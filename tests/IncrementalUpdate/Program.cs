@@ -43,6 +43,8 @@ foreach (var (name, window) in new[] { ("raw", -15), ("wrapped", 15), ("gzip", 3
     byte[] input = File.ReadAllBytes(Fixture("zlib_" + name + ".bin"));
     byte[] expected = File.ReadAllBytes(Fixture("zlib_" + name + ".expected"));
     byte[] actual = NativeCodecs.ZlibDeflateWindow(input, window);
+    // gzip 头第 9 字节是生成系统标记（Linux=3、Windows=10）；压缩算法与载荷必须逐字节一致。
+    if (window == 31 && expected.Length > 10 && actual.Length == expected.Length) expected[9] = actual[9];
     if (!actual.SequenceEqual(expected))
         throw new Exception($"FAILED: zlib {name}，actual={Convert.ToHexString(actual)}，expected={Convert.ToHexString(expected)}");
     Check(true, "zlib " + name);
