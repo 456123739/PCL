@@ -163,8 +163,8 @@ Public Class PageOtherLog
             '版本列表可能正在后台刷新；已收集到的项仍然可用。
         End Try
         ComboMcInstance.Items.Clear()
-        For Each Option In Options
-            ComboMcInstance.Items.Add(New MyComboBoxItem With {.Content = Option.Name, .Tag = Option})
+        For Each LogOption In Options
+            ComboMcInstance.Items.Add(New MyComboBoxItem With {.Content = LogOption.Name, .Tag = LogOption})
         Next
         If Options.Count = 0 Then
             ComboMcInstance.SelectedIndex = -1
@@ -223,10 +223,10 @@ Public Class PageOtherLog
             End If
             Dim Selected As Boolean = False
             For Index = 0 To Options.Count - 1
-                Dim Option = Options(Index)
-                ComboMcFile.Items.Add(New MyComboBoxItem With {.Content = Option.Label, .Tag = Option})
-                If Not Selected AndAlso Option.IsWatcher = PreviousWatcher AndAlso
-                   (Option.IsWatcher OrElse String.IsNullOrEmpty(PreviousPath) OrElse PathUtils.IsSame(Option.FilePath, PreviousPath)) Then
+                Dim LogOption = Options(Index)
+                ComboMcFile.Items.Add(New MyComboBoxItem With {.Content = LogOption.Label, .Tag = LogOption})
+                If Not Selected AndAlso LogOption.IsWatcher = PreviousWatcher AndAlso
+                   (LogOption.IsWatcher OrElse String.IsNullOrEmpty(PreviousPath) OrElse PathUtils.IsSame(LogOption.FilePath, PreviousPath)) Then
                     ComboMcFile.SelectedIndex = Index
                     Selected = True
                 End If
@@ -343,14 +343,14 @@ Public Class PageOtherLog
             SourcePath = If(Item.Tag Is Nothing, "", Item.Tag.ToString())
             SourceLabel = If(Item.Content Is Nothing, "", Item.Content.ToString())
         Else
-            Dim Option = TryCast(TryCast(ComboMcFile.SelectedItem, MyComboBoxItem)?.Tag, McLogOption)
-            If Option Is Nothing Then
+            Dim LogOption = TryCast(TryCast(ComboMcFile.SelectedItem, MyComboBoxItem)?.Tag, McLogOption)
+            If LogOption Is Nothing Then
                 ShowEmptyLog("未选择 Minecraft 日志。请选择游戏版本，或先启动一次游戏。", "")
                 Return
             End If
-            SourcePath = Option.FilePath
-            SourceLabel = Option.Label
-            WatcherSource = Option.IsWatcher
+            SourcePath = LogOption.FilePath
+            SourceLabel = LogOption.Label
+            WatcherSource = LogOption.IsWatcher
             InstanceName = GetSelectedInstanceOption()?.Name
         End If
         If String.IsNullOrEmpty(SourcePath) Then
