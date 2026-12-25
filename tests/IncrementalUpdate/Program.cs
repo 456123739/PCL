@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using IncrementalUpdate.Tests;
 using PCLCS.IncrementalUpdate;
@@ -41,6 +42,12 @@ Check(sig2 == "a0b0f9a71ba9b14546ee4446001c7ebfadaced576814fb73c36e6d2c590b00d5"
 
 string NewRoot() { string p = Path.Combine(Path.GetTempPath(), "pcl-update-test-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(p); return p; }
 void Clean(string p) { try { if (Directory.Exists(p)) Directory.Delete(p, true); } catch { } }
+void WriteZipEntry(ZipArchive zip, string name, string text) {
+    ZipArchiveEntry entry = zip.CreateEntry(name);
+    using Stream stream = entry.Open();
+    byte[] bytes = Encoding.UTF8.GetBytes(text);
+    stream.Write(bytes, 0, bytes.Length);
+}
 
 // ZIP v2/v1, tamper and EAPK2 signature/transform tests
 foreach (string file in new[] { "eapack_v2.zip", "eapack_v1.zip", "eapk2.eapack" }) {
@@ -282,6 +289,101 @@ finally { Clean(planRoot); }
         Check(missingPlan.Errors.Any(e => e.Contains("CurseForge")), "missing required CurseForge file blocks apply");
         Check(!missingPlan.CanApply, "blocked plan cannot apply");
     } finally { Clean(cfMissingRoot); }
+}
+
+
+// Mid-apply failure must roll back earlier replacements instead of leaving a half-updated instance.
+{
+    string rollbackRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(Path.Combine(rollbackRoot, "mods"));
+        File.WriteAllText(Path.Combine(rollbackRoot, "a.txt"), "OLD");
+        File.WriteAllText(Path.Combine(rollbackRoot, "blocked"), "I am a file");
+        string stage = Path.Combine(rollbackRoot, ".pcl-update", "stage", "rollback");
+        Directory.CreateDirectory(stage);
+        File.WriteAllText(Path.Combine(stage, "a.txt"), "NEW_A");
+        Directory.CreateDirectory(Path.Combine(stage, "blocked"));
+        File.WriteAllText(Path.Combine(stage, "blocked", "child.txt"), "NEW_B");
+        PlanEntry Make(string rel, string content, UpdateChange change) => new() {
+            RelativePath = rel, Change = change, NeedsSource = true, Strategy = UpdateStrategy.FullMatch,
+            ExpectedAlgorithm = "sha1", ExpectedHash = H(content), ExpectedSize = Encoding.UTF8.GetByteCount(content),
+            Target = new PackageFile { RelativePath = rel, Source = UpdateSourceKind.Package }
+        };
+        UpdatePlan plan = new() {
+            InstanceRoot = rollbackRoot, InstanceName = "TestInstance", PlanId = "rollback", StageDirectory = stage,
+            Entries = new List<PlanEntry> { Make("a.txt", "NEW_A", UpdateChange.Modify), Make("blocked/child.txt", "NEW_B", UpdateChange.Add) }
+        };
+        plan.PlanId = "rollback";
+        bool failed = false;
+        try { UpdateApplier.Apply(plan); } catch (InvalidOperationException) { failed = true; }
+        Check(failed, "apply failure thrown");
+        Check(File.ReadAllText(Path.Combine(rollbackRoot, "a.txt")) == "OLD", "apply failure rolled back replaced file");
+        Check(!File.Exists(Path.Combine(rollbackRoot, "blocked", "child.txt")), "apply failure left no added file");
+        Check(!File.Exists(Path.Combine(rollbackRoot, "a.txt.pcl_new")), "apply failure cleaned temporary file");
+        Check(!Directory.Exists(Path.Combine(rollbackRoot, ".pcl-update", "work")), "apply failure cleaned work dir");
+    } finally { Clean(rollbackRoot); }
+}
+
+// Path safety and target set validation.
+foreach (string badPath in new[] { "../evil.txt", "/abs/evil.txt", "C:/abs.txt", "mods/../evil.txt", "mods/evil.txt:ads", "CON.txt", "mods/trailing.", "mods/trailing " }) {
+    bool rejected = false;
+    try { PathSafety.NormalizeRelative(badPath); } catch { rejected = true; }
+    Check(rejected, "reject path " + badPath);
+}
+Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize valid path");
+{
+    bool rejected = false;
+    try { PathSafety.ValidateTargetSet(new[] { "mods/a.jar", "MODS/A.JAR" }); } catch { rejected = true; }
+    Check(rejected, "reject case-insensitive duplicate target");
+}
+{
+    bool rejected = false;
+    try { PathSafety.ValidateTargetSet(new[] { "mods/a", "mods/a/b.txt" }); } catch { rejected = true; }
+    Check(rejected, "reject file-directory target conflict");
+}
+{
+    bool rejected = false;
+    try { PathSafety.CombineWithin(Path.GetTempPath(), "../outside"); } catch { rejected = true; }
+    Check(rejected, "reject path escaping instance root");
+}
+
+
+// CurseForge maps use a small cache group and extract safely into saves.
+{
+    string mapRoot = NewRoot();
+    try {
+        byte[] mapBytes = Encoding.UTF8.GetBytes("MAPZIP");
+        using UpdatePackage cfMap = UpdatePackage.OpenLocal(Fixture("cf.zip"), refs => refs.Select(r => new CurseForgeResolvedFile {
+            ProjectId = r.ProjectId, FileId = r.FileId, FileName = "MyMap.zip", TargetPath = ".pclmaps/MyMap.zip.pclmap",
+            Sha1 = UpdateHashing.ComputeHash(mapBytes, "sha1"), Size = mapBytes.Length,
+            DownloadUrls = new List<string> { "https://example.invalid/MyMap.zip" }, Required = r.Required, MapArchive = true
+        }).ToList());
+        UpdatePlan mapPlan = UpdatePlanner.Build(cfMap, mapRoot, "TestInstance");
+        Check(mapPlan.Entries.Any(e => e.RelativePath == ".pclmaps/MyMap.zip.pclmap" && e.Target.MapArchive && e.Strategy == UpdateStrategy.ReplaceSame), "map archive uses replace-same cache group");
+        Check(mapPlan.Policies.Groups[".pclmaps"].Strategy == UpdateStrategy.ReplaceSame, "map cache default policy");
+    } finally { Clean(mapRoot); }
+
+    string extractRoot = NewRoot();
+    try {
+        string archive = Path.Combine(extractRoot, "map.pclmap");
+        using (FileStream fs = File.Create(archive))
+        using (ZipArchive zip = new(fs, ZipArchiveMode.Create)) {
+            WriteZipEntry(zip, "MyWorld/level.dat", "LEVEL");
+            WriteZipEntry(zip, "MyWorld/region/r.0.0.mca", "REGION");
+        }
+        string saves = Path.Combine(extractRoot, "saves");
+        MapArchives.ExtractToDirectory(archive, saves);
+        Check(File.ReadAllText(Path.Combine(saves, "MyWorld", "level.dat")) == "LEVEL", "map archive extracts world file");
+        Check(File.ReadAllText(Path.Combine(saves, "MyWorld", "region", "r.0.0.mca")) == "REGION", "map archive extracts nested file");
+
+        string evilArchive = Path.Combine(extractRoot, "evil.pclmap");
+        using (FileStream fs = File.Create(evilArchive))
+        using (ZipArchive zip = new(fs, ZipArchiveMode.Create)) WriteZipEntry(zip, "../evil.txt", "EVIL");
+        bool evilRejected = false;
+        try { MapArchives.ExtractToDirectory(evilArchive, saves); } catch { evilRejected = true; }
+        Check(evilRejected, "map archive path traversal rejected");
+        Check(!File.Exists(Path.Combine(extractRoot, "evil.txt")), "map archive traversal wrote nothing");
+    } finally { Clean(extractRoot); }
 }
 
 Console.WriteLine($"ALL PASSED {passed}");

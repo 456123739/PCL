@@ -74,6 +74,8 @@ public sealed class HttpRangeSource : IRandomAccessSource {
                     return;
                 } catch (OperationCanceledException) {
                     throw;
+                } catch (ThreadInterruptedException) {
+                    throw;
                 } catch (Exception ex) {
                     last = ex;
                 }
@@ -129,6 +131,8 @@ public sealed class HttpRangeSource : IRandomAccessSource {
                 last = new InvalidDataException($"更新包服务器返回状态 {status}：{url}");
             } catch (OperationCanceledException) {
                 throw;
+            } catch (ThreadInterruptedException) {
+                throw;
             } catch (Exception ex) {
                 last = ex;
             }
@@ -151,6 +155,8 @@ public sealed class HttpRangeSource : IRandomAccessSource {
                     throw;
                 }
             } catch (OperationCanceledException) {
+                throw;
+            } catch (ThreadInterruptedException) {
                 throw;
             } catch (Exception ex) {
                 last = ex;

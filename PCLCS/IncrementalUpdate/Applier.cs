@@ -77,11 +77,12 @@ public static class UpdateApplier {
             AppliedManifest manifest = BuildManifest(plan, root, operations);
             byte[] manifestBytes = SerializeManifest(manifest);
             WriteAtomic(journal.ManifestTemp, manifestBytes);
+            // 从这里开始属于“已安装”：一旦日志的 installed 阶段落盘，崩溃恢复只能向前完成。
+            // 在写入该阶段之前就把 committed 置位，避免 installed 已落盘却进入回滚的中间态。
+            committed = true;
             journal.Phase = "installed";
             SaveJournal(journalPath, journal);
-            // 从这里开始属于“已安装”，崩溃后可向前完成；不能再回滚。
             InstallManifest(root, journal.ManifestTemp);
-            committed = true;
             journal.Phase = "committed";
             SaveJournal(journalPath, journal);
             progress?.Invoke(1.0);
@@ -377,6 +378,7 @@ public static class UpdateApplier {
 
     private static void Rollback(string root, string workDir, UpdateJournal journal, string journalPath) {
         foreach (UpdateJournalOperation op in journal.Operations.AsEnumerable().Reverse()) {
+            PathSafety.EnsureNoReparsePoint(root, op.RelativePath);
             string target = PathSafety.CombineWithin(root, op.RelativePath);
             string backup = string.IsNullOrEmpty(op.BackupRelative) ? null : PathSafety.CombineWithin(workDir, op.BackupRelative);
             string temporary = target + ".pcl_new";
@@ -416,9 +418,18 @@ public static class UpdateApplier {
     public static IReadOnlyList<string> Recover(string instanceRoot) {
         List<string> warnings = new();
         string root = Path.GetFullPath(instanceRoot);
-        string workRoot = Path.Combine(root, UpdateDirectory, "work");
+        string updateDir = Path.Combine(root, UpdateDirectory);
+        if (File.Exists(updateDir)) throw new IOException(".pcl-update 被文件占用");
+        if (!Directory.Exists(updateDir)) return warnings;
+        if ((File.GetAttributes(updateDir) & FileAttributes.ReparsePoint) != 0) throw new IOException(".pcl-update 是符号链接");
+        string workRoot = Path.Combine(updateDir, "work");
         if (!Directory.Exists(workRoot)) return warnings;
+        if ((File.GetAttributes(workRoot) & FileAttributes.ReparsePoint) != 0) throw new IOException(".pcl-update/work 是符号链接");
         foreach (string directory in Directory.GetDirectories(workRoot)) {
+            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) {
+                warnings.Add("未处理的更新工作目录是符号链接，已跳过：" + directory);
+                continue;
+            }
             string journalPath = Path.Combine(directory, JournalFileName);
             if (!File.Exists(journalPath)) continue;
             UpdateJournal journal;
@@ -486,7 +497,7 @@ public static class UpdateApplier {
             string full = Path.GetFullPath(workDir);
             string prefix = Path.GetFullPath(Path.Combine(root, UpdateDirectory, "work")).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return;
-            if (Directory.Exists(full)) Directory.Delete(full, true);
+            if (Directory.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) == 0) Directory.Delete(full, true);
             TryDeleteEmptyDirectory(Path.GetDirectoryName(full));
         } catch { }
     }
@@ -504,7 +515,7 @@ public static class UpdateApplier {
             string full = Path.GetFullPath(stageDirectory);
             string prefix = Path.GetFullPath(Path.Combine(root, UpdateDirectory, "stage")).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return;
-            if (Directory.Exists(full)) Directory.Delete(full, true);
+            if (Directory.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) == 0) Directory.Delete(full, true);
             TryDeleteEmptyDirectory(Path.GetDirectoryName(full));
         } catch { }
     }

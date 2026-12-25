@@ -458,6 +458,7 @@ Public Class PageInstanceUpdate
             Case "shaderpacks" : Return 4
             Case "tacz" : Return 5
             Case "#root" : Return 6
+            Case ".pclmaps" : Return 7
             Case Else : Return 50
         End Select
     End Function
@@ -471,6 +472,7 @@ Public Class PageInstanceUpdate
             Case "shaderpacks" : Return "光影包"
             Case "tacz" : Return "TaCZ 枪包"
             Case "#root" : Return "根目录文件"
+            Case ".pclmaps" : Return "地图缓存"
             Case Else : Return Group
         End Select
     End Function
@@ -604,6 +606,14 @@ Public Class PageInstanceUpdate
                 Session.LastReport = Report
                 Task.Output = Report
             End Sub) With {.ProgressWeight = 2.0})
+        Dim HasMaps = Plan.Entries.Any(Function(Entry) Entry.NeedsSource AndAlso Entry.Target IsNot Nothing AndAlso Entry.Target.MapArchive AndAlso
+                                                    (Entry.Change = PCLCS.IncrementalUpdate.UpdateChange.Add OrElse Entry.Change = PCLCS.IncrementalUpdate.UpdateChange.Modify))
+        If HasMaps Then
+            Loaders.Add(New LoaderTask(Of Integer, Integer)("展开地图文件",
+                Sub(Task As LoaderTask(Of Integer, Integer))
+                    ModPackUpdate.ExtractMapArchives(Session, Task.CreateCancellationToken(), Sub(P) Task.Progress = P)
+                End Sub) With {.ProgressWeight = 0.3})
+        End If
 
         Dim Loader As New LoaderCombo(Of String)(Session.Instance.Name & " 整合包更新", Loaders) With {
             .OnStateChanged =

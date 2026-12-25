@@ -406,7 +406,8 @@ public sealed class UpdatePackage : IDisposable {
                     Sha1 = file.Sha1,
                     Size = file.Size > 0 ? file.Size : -1,
                     Optional = !reference.Required,
-                    DownloadUrls = new List<string>(file.DownloadUrls)
+                    DownloadUrls = new List<string>(file.DownloadUrls),
+                    MapArchive = file.MapArchive
                 };
                 if (map.ContainsKey(path)) {
                     AddWarning("CurseForge 清单映射到重复路径，保留前一个：" + path);

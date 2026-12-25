@@ -125,6 +125,8 @@ public sealed class PackageFile {
     public bool Unsupported { get; set; }
     /// <summary>清单明确声明该项不适用于客户端（例如 Modrinth 的 server-only）。</summary>
     public bool ClientUnsupported { get; set; }
+    /// <summary>CurseForge 地图压缩包：下载后的 .pclmap 缓存还需解压到 saves。</summary>
+    public bool MapArchive { get; set; }
     public string DisplayName { get; set; }
     public uint? ZipCrc32 { get; set; }
     public UpdateSourceKind Source { get; set; }
@@ -196,6 +198,8 @@ public sealed class CurseForgeResolvedFile {
     public long Size { get; set; } = -1;
     public List<string> DownloadUrls { get; set; } = new();
     public bool Required { get; set; } = true;
+    /// <summary>该文件是 CurseForge 地图压缩包，需要解压到 saves。</summary>
+    public bool MapArchive { get; set; }
 }
 
 /// <summary>由 PCL 提供 CurseForge fileID → 下载元数据；PCLCS 不内嵌 CurseForge API Key。</summary>

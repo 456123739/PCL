@@ -160,7 +160,7 @@ public sealed class Eapk2PackageReader : IDisposable {
                     int off = ToInt(chunk[1], "chunk 偏移");
                     int length = ToInt(chunk[2], "chunk 长度");
                     if (block < 0 || block >= _blocks.Count) throw new InvalidDataException("EAPK2 chunk 块号越界：" + name);
-                    if (off < 0 || length <= 0 || off + length > _blocks[block].Raw) throw new InvalidDataException("EAPK2 chunk 越过块：" + name);
+                    if (off < 0 || length <= 0 || (long)off + length > _blocks[block].Raw) throw new InvalidDataException("EAPK2 chunk 越过块：" + name);
                     total += length;
                     entry.Chunks.Add(new PackageChunk { Block = block, Offset = off, Length = length });
                 }

@@ -222,13 +222,7 @@ Public Module ModPackUpdate
                 Session.Package.Info.GameVersion, ModLoaders.None).ToList()
             Dim Checker As New FileChecker With {.ActualSize = If(Entry.ExpectedSize > 0, Entry.ExpectedSize, -1)}
             Select Case Entry.ExpectedAlgorithm
-                Case "sha1"
-                    If Not String.IsNullOrEmpty(Entry.Target.Sha1) Then Checker.Hash = Entry.Target.Sha1
-                Case "sha256"
-                    If Not String.IsNullOrEmpty(Entry.Target.Sha256) Then Checker.Hash = Entry.Target.Sha256
-                Case "sha512"
-                    If Not String.IsNullOrEmpty(Entry.Target.Sha512) Then Checker.Hash = Entry.Target.Sha512
-                Case "md5"
+                Case "sha1", "sha256", "sha512", "md5"
                     If Not String.IsNullOrEmpty(Entry.ExpectedHash) Then Checker.Hash = Entry.ExpectedHash
             End Select
             Result.Add(New NetFile(Urls, TargetPath, Checker, True))
@@ -246,6 +240,32 @@ Public Module ModPackUpdate
     Public Sub CheckGameNotRunning(Instance As McInstance)
         For Each File In DirectoryUtils.EnumerateFiles(GetNativesFolder(Instance), includeSubDirectories:=True, searchPattern:="*.dll")
             If Not FileUtils.IsAvailable(File) Then Throw New Exception($"Natives 文件正在被占用，请关闭游戏后再次尝试：{File}")
+        Next
+    End Sub
+
+    ''' <summary>下载并安装的 CurseForge 地图缓存解压到 saves；解压失败时删除缓存，下次计划会重新获取。</summary>
+    Public Sub ExtractMapArchives(Session As UpdateSession, CancellationToken As CancellationToken, Progress As Action(Of Double))
+        If Session Is Nothing OrElse Session.Plan Is Nothing Then Return
+        Dim Entries = Session.Plan.Entries.Where(Function(Entry) Entry.NeedsSource AndAlso Entry.Target IsNot Nothing AndAlso Entry.Target.MapArchive AndAlso
+                                                         (Entry.Change = PCLCS.IncrementalUpdate.UpdateChange.Add OrElse Entry.Change = PCLCS.IncrementalUpdate.UpdateChange.Modify)).ToList()
+        If Entries.Count = 0 Then Return
+        Dim SavesFolder = Path.Combine(Session.Instance.PathIndie, "saves")
+        DirectoryUtils.Create(SavesFolder)
+        For Index = 0 To Entries.Count - 1
+            CancellationToken.ThrowIfCancellationRequested()
+            Dim Entry = Entries(Index)
+            Dim CachePath = Path.Combine(Session.Instance.PathIndie, Entry.RelativePath.Replace("/"c, "\"c))
+            If Not FileUtils.Exists(CachePath) Then Throw New FileNotFoundException("地图缓存不存在，请重新计算更新计划", CachePath)
+            Try
+                MapArchives.ExtractToDirectory(CachePath, SavesFolder, CancellationToken)
+            Catch
+                Try
+                    File.Delete(CachePath)
+                Catch
+                End Try
+                Throw
+            End Try
+            Progress?.Invoke((Index + 1) / Entries.Count)
         Next
     End Sub
 
@@ -308,6 +328,7 @@ Public Module ModPackUpdate
         If String.IsNullOrEmpty(FileName) Then Return Nothing
         Dim Folder As String = "mods"
         Dim Type As ResourceTypes = ResourceTypes.Mod
+        Dim IsMapArchive As Boolean = False
         Dim Modules = TryCast(ModJson("modules"), JArray)
         If Modules IsNot Nothing AndAlso Modules.Count > 0 Then
             Dim ModuleNames = Modules.Select(Function(Item) Item("name")?.ToString()).Where(Function(Name) Name IsNot Nothing).ToList()
@@ -319,20 +340,30 @@ Public Module ModPackUpdate
             ElseIf ModuleNames.Contains("shaders") Then
                 Folder = "shaderpacks" : Type = ResourceTypes.Shader
             Else
-                Folder = "saves" : Type = ResourceTypes.Map
+                Folder = "saves" : Type = ResourceTypes.Map : IsMapArchive = True
             End If
         End If
         Dim Version = ResourceVersion.FromPlatformJson(ModJson, Type)
-        If Not Version.DownloadAvailable OrElse String.IsNullOrEmpty(Version.FileName) OrElse Version.DownloadUrls Is Nothing Then Return Nothing
+        If Not Version.DownloadAvailable OrElse String.IsNullOrEmpty(Version.FileName) OrElse Version.DownloadUrls Is Nothing OrElse Version.DownloadUrls.Count = 0 Then Return Nothing
+        Dim TargetPath As String
+        If IsMapArchive Then
+            '地图压缩包保留在实例内的缓存目录，便于后续比较哈希；实际解压结果写到 saves。
+            Dim CacheName = Path.GetFileName(Version.FileName)
+            If String.IsNullOrEmpty(CacheName) Then Return Nothing
+            TargetPath = ".pclmaps/" & CacheName & ".pclmap"
+        Else
+            TargetPath = Folder & "/" & Version.FileName
+        End If
         Return New CurseForgeResolvedFile With {
             .ProjectId = Reference.ProjectId,
             .FileId = Reference.FileId,
-            .TargetPath = Folder & "/" & Version.FileName,
+            .TargetPath = TargetPath,
             .FileName = Version.FileName,
             .Sha1 = Version.Hash,
             .Size = Version.Size,
             .DownloadUrls = Version.DownloadUrls,
-            .Required = Reference.Required
+            .Required = Reference.Required,
+            .MapArchive = IsMapArchive
         }
     End Function
 
