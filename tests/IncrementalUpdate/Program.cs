@@ -523,7 +523,6 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
         File.WriteAllText(Path.Combine(baselineRoot, "mods", "user.jar"), "USER");
         using UpdatePackage baselinePackage = UpdatePackage.OpenLocal(Fixture("eapack_plan.zip"));
         UpdatePolicySet baselinePolicies = UpdatePlanner.CreateDefaultPolicies(baselinePackage);
-        BaselineApply:;
         UpdatePlan baselinePlan = UpdatePlanner.Build(baselinePackage, baselineRoot, "TestInstance", baselinePolicies);
         Check(!baselinePlan.Entries.Any(e => e.RelativePath == "mods/user.jar" && e.Change == UpdateChange.Delete), "default first plan keeps user jar");
         UpdateStager.VerifyAndStage(baselinePackage, baselinePlan);
