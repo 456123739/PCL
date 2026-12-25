@@ -226,6 +226,12 @@ finally { Clean(planRoot); }
         Check(fallback.Info.Warnings.Any(w => w.Contains("不支持分段")), "remote full download fallback");
     }
 
+    foreach (string algorithm in new[] { "md5", "sha256", "sha512" }) {
+        string fullHash = UpdateHashing.ComputeHash(remoteBytes, algorithm);
+        using UpdatePackage hashedFallback = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/full" }, fullHash, remoteBytes.Length);
+        Check(hashedFallback.Info.PackageHashVerified, algorithm + " full package fallback verifies package hash");
+    }
+
     bool badFullRejected = false;
     try {
         using UpdatePackage bad = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/full" }, new string('0', 40), remoteBytes.Length);
@@ -308,9 +314,20 @@ finally { Clean(planRoot); }
             Operations = new object[0]
         });
         File.WriteAllText(Path.Combine(work, "journal.json"), journal);
-        var warnings = UpdateApplier.Recover(badJournalRoot);
+        bool invalidJournalRejected = false;
+        try { UpdateApplier.Recover(badJournalRoot); } catch (InvalidOperationException) { invalidJournalRejected = true; }
+        Check(invalidJournalRejected, "recover rejects invalid journal and blocks");
         Check(!File.Exists(Path.Combine(badJournalRoot, ".pcl-update", "manifest.json")), "recover rejects external manifest path");
-        Check(warnings.Count > 0, "recover reports invalid journal");
+
+        string cleanRoot = NewRoot();
+        try {
+            using UpdatePackage pkg = UpdatePackage.OpenLocal(Fixture("eapack_plan.zip"));
+            UpdatePlan safePlan = UpdatePlanner.Build(pkg, cleanRoot, "TestInstance");
+            safePlan.InstanceRoot = badJournalRoot;
+            bool applyBlocked = false;
+            try { UpdateApplier.Apply(safePlan); } catch (InvalidOperationException) { applyBlocked = true; }
+            Check(applyBlocked, "apply refuses to continue when old journal recovery failed");
+        } finally { Clean(cleanRoot); }
     } finally { Clean(badJournalRoot); }
 }
 
@@ -396,6 +413,8 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
         UpdatePlan mapPlan = UpdatePlanner.Build(cfMap, mapRoot, "TestInstance");
         Check(mapPlan.Entries.Any(e => e.RelativePath == ".pclmaps/MyMap.zip.pclmap" && e.Target.MapArchive && e.Strategy == UpdateStrategy.ReplaceSame), "map archive uses replace-same cache group");
         Check(mapPlan.Policies.Groups[".pclmaps"].Strategy == UpdateStrategy.ReplaceSame, "map cache default policy");
+        Check(mapPlan.Policies.Groups.ContainsKey("saves") && mapPlan.Policies.Groups["saves"].Strategy == UpdateStrategy.SkipSame, "map archive exposes saves policy with skip-same default");
+        Check(mapPlan.Warnings.Any(w => w.Contains("地图压缩包") && w.Contains("存档策略")), "map archive plan discloses extraction and policy");
     } finally { Clean(mapRoot); }
 
     string extractRoot = NewRoot();
@@ -419,6 +438,7 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
         };
         UpdatePlan mapApply = new() {
             InstanceRoot = extractRoot, InstanceName = "TestInstance", PlanId = "map-test", StageDirectory = stage,
+            Policies = new UpdatePolicySet { MapExtract = true, Groups = new Dictionary<string, PolicyGroup> { ["saves"] = new PolicyGroup { Key = "saves", Enabled = true, Strategy = UpdateStrategy.ReplaceSame } } },
             Entries = new List<PlanEntry> { mapCache }
         };
         UpdateApplier.Apply(mapApply);
@@ -443,7 +463,9 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
             ExpectedAlgorithm = "sha1", ExpectedHash = UpdateHashing.ComputeFileHash(archiveCache, "sha1"), ExpectedSize = new FileInfo(archiveCache).Length,
             Target = new PackageFile { RelativePath = ".pclmaps/evil.pclmap", Source = UpdateSourceKind.Package, MapArchive = true }
         };
-        UpdatePlan evilPlan = new() { InstanceRoot = evilRoot, InstanceName = "TestInstance", PlanId = "map-evil", StageDirectory = stage, Entries = new List<PlanEntry> { evilCache } };
+        UpdatePlan evilPlan = new() { InstanceRoot = evilRoot, InstanceName = "TestInstance", PlanId = "map-evil", StageDirectory = stage,
+            Policies = new UpdatePolicySet { MapExtract = true, Groups = new Dictionary<string, PolicyGroup> { ["saves"] = new PolicyGroup { Key = "saves", Enabled = true, Strategy = UpdateStrategy.ReplaceSame } } },
+            Entries = new List<PlanEntry> { evilCache } };
         bool rejected = false;
         try { UpdateApplier.Apply(evilPlan); } catch (Exception) { rejected = true; }
         Check(rejected, "map archive path traversal rejected before applying");
@@ -492,6 +514,129 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
     } finally { Clean(baselineRoot); }
 }
 
+
+// A map archive that lies about entry sizes must fail during extraction and roll back.
+{
+    string lieMapRoot = NewRoot();
+    try {
+        string stage = Path.Combine(lieMapRoot, ".pcl-update", "stage", "map-lie");
+        Directory.CreateDirectory(stage);
+        string archiveCache = Path.Combine(stage, ".pclmaps", "evil.pclmap");
+        Directory.CreateDirectory(Path.GetDirectoryName(archiveCache));
+        File.Copy(Fixture("zip_size_lie.zip"), archiveCache);
+        PlanEntry cacheEntry = new() {
+            RelativePath = ".pclmaps/evil.pclmap", Change = UpdateChange.Add, NeedsSource = true,
+            ExpectedAlgorithm = "sha1", ExpectedHash = UpdateHashing.ComputeFileHash(archiveCache, "sha1"), ExpectedSize = new FileInfo(archiveCache).Length,
+            Target = new PackageFile { RelativePath = ".pclmaps/evil.pclmap", Source = UpdateSourceKind.Package, MapArchive = true }
+        };
+        UpdatePlan lieMapPlan = new() {
+            InstanceRoot = lieMapRoot, InstanceName = "TestInstance", PlanId = "map-lie", StageDirectory = stage,
+            Policies = new UpdatePolicySet { MapExtract = true, Groups = new Dictionary<string, PolicyGroup> { ["saves"] = new PolicyGroup { Key = "saves", Enabled = true, Strategy = UpdateStrategy.ReplaceSame } } },
+            Entries = new List<PlanEntry> { cacheEntry }
+        };
+        bool failed = false;
+        try { UpdateApplier.Apply(lieMapPlan); } catch (Exception) { failed = true; }
+        Check(failed, "map archive size lie is rejected");
+        Check(!File.Exists(Path.Combine(lieMapRoot, "saves", "mods", "evil.bin")), "map archive size lie writes no save file");
+        Check(!File.Exists(Path.Combine(lieMapRoot, ".pclmaps", "evil.pclmap")), "map archive size lie rolls back cache");
+        Check(!Directory.Exists(Path.Combine(lieMapRoot, ".pcl-update", "work")), "map archive size lie cleans work directory");
+    } finally { Clean(lieMapRoot); }
+}
+
+// Files in a disabled policy group are not recorded as managed, so later package changes cannot delete user files.
+{
+    string disabledRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(Path.Combine(disabledRoot, "mods"));
+        File.WriteAllText(Path.Combine(disabledRoot, "mods", "a.jar"), "USERJAR");
+        using UpdatePackage pkg = UpdatePackage.OpenLocal(Fixture("eapack_plan.zip"));
+        UpdatePolicySet pol = UpdatePlanner.CreateDefaultPolicies(pkg);
+        pol.Groups["mods"].Enabled = false;
+        UpdatePlan plan = UpdatePlanner.Build(pkg, disabledRoot, "TestInstance", pol);
+        Check(plan.Entries.Any(e => e.RelativePath == "mods/a.jar" && e.Change == UpdateChange.Skip && !e.IncludeInManifest), "disabled group file is unmanaged");
+        UpdateStager.VerifyAndStage(pkg, plan);
+        UpdateApplier.Apply(plan);
+        string manifestJson = File.ReadAllText(Path.Combine(disabledRoot, ".pcl-update", "manifest.json"));
+        var managedManifest = Newtonsoft.Json.Linq.JObject.Parse(manifestJson);
+        var files = managedManifest["Files"] as Newtonsoft.Json.Linq.JObject;
+        Check(files != null && files["mods/a.jar"] == null, "disabled group file is not recorded in manifest");
+        Check(File.ReadAllText(Path.Combine(disabledRoot, "mods", "a.jar")) == "USERJAR", "disabled group file remains untouched");
+    } finally { Clean(disabledRoot); }
+}
+
+// Declared ZIP sizes are enforced while streaming, not only after reading the whole entry.
+{
+    using FileRandomAccessSource source = new(Fixture("zip_size_lie.zip"));
+    using ZipPackageReader zip = new(source, ownsSource: false);
+    Check(zip.Entries.Count == 1 && zip.Entries[0].LogicalSize == 10, "size-lie fixture exposes declared small size");
+    bool rejected = false;
+    try { zip.ReadAll(zip.Entries[0]); } catch (InvalidDataException) { rejected = true; }
+    Check(rejected, "ZIP entry exceeding declared size is rejected during read");
+}
+
+// Map archives follow the saves policy; default skip-same preserves existing worlds, and the map switch can disable extraction.
+{
+    string mapPolicyRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(Path.Combine(mapPolicyRoot, "saves", "MyWorld"));
+        File.WriteAllText(Path.Combine(mapPolicyRoot, "saves", "MyWorld", "level.dat"), "LOCALWORLD");
+        string stage = Path.Combine(mapPolicyRoot, ".pcl-update", "stage", "map-policy");
+        Directory.CreateDirectory(stage);
+        string archiveCache = Path.Combine(stage, ".pclmaps", "map.pclmap");
+        Directory.CreateDirectory(Path.GetDirectoryName(archiveCache));
+        using (FileStream fs = File.Create(archiveCache))
+        using (ZipArchive zip = new(fs, ZipArchiveMode.Create)) WriteZipEntry(zip, "MyWorld/level.dat", "ARCHIVEWORLD");
+        PlanEntry cacheEntry = new() {
+            RelativePath = ".pclmaps/map.pclmap", Change = UpdateChange.Add, NeedsSource = true,
+            ExpectedAlgorithm = "sha1", ExpectedHash = UpdateHashing.ComputeFileHash(archiveCache, "sha1"), ExpectedSize = new FileInfo(archiveCache).Length,
+            Target = new PackageFile { RelativePath = ".pclmaps/map.pclmap", Source = UpdateSourceKind.Package, MapArchive = true }
+        };
+        UpdatePlan skipPlan = new() {
+            InstanceRoot = mapPolicyRoot, InstanceName = "TestInstance", PlanId = "map-policy", StageDirectory = stage,
+            Policies = new UpdatePolicySet { MapExtract = true, Groups = new Dictionary<string, PolicyGroup> { ["saves"] = new PolicyGroup { Key = "saves", Enabled = true, Strategy = UpdateStrategy.SkipSame } } },
+            Entries = new List<PlanEntry> { cacheEntry }
+        };
+        ApplyReport skipReport = UpdateApplier.Apply(skipPlan);
+        Check(File.ReadAllText(Path.Combine(mapPolicyRoot, "saves", "MyWorld", "level.dat")) == "LOCALWORLD", "saves skip-same keeps existing map file");
+        Check(skipReport.MapSkipped > 0 && skipReport.MapExtracted == 0, "saves skip-same reports skipped map files");
+        Check(File.Exists(Path.Combine(mapPolicyRoot, ".pclmaps", "map.pclmap")), "saves skip-same still installs map cache");
+    } finally { Clean(mapPolicyRoot); }
+
+    string disabledMapRoot = NewRoot();
+    try {
+        string stage = Path.Combine(disabledMapRoot, ".pcl-update", "stage", "map-disabled");
+        Directory.CreateDirectory(stage);
+        string archiveCache = Path.Combine(stage, ".pclmaps", "map.pclmap");
+        Directory.CreateDirectory(Path.GetDirectoryName(archiveCache));
+        using (FileStream fs = File.Create(archiveCache))
+        using (ZipArchive zip = new(fs, ZipArchiveMode.Create)) WriteZipEntry(zip, "World/level.dat", "NEVER");
+        PlanEntry cacheEntry = new() {
+            RelativePath = ".pclmaps/map.pclmap", Change = UpdateChange.Add, NeedsSource = true,
+            ExpectedAlgorithm = "sha1", ExpectedHash = UpdateHashing.ComputeFileHash(archiveCache, "sha1"), ExpectedSize = new FileInfo(archiveCache).Length,
+            Target = new PackageFile { RelativePath = ".pclmaps/map.pclmap", Source = UpdateSourceKind.Package, MapArchive = true }
+        };
+        UpdatePlan offPlan = new() {
+            InstanceRoot = disabledMapRoot, InstanceName = "TestInstance", PlanId = "map-disabled", StageDirectory = stage,
+            Policies = new UpdatePolicySet { MapExtract = false, Groups = new Dictionary<string, PolicyGroup> { ["saves"] = new PolicyGroup { Key = "saves", Enabled = true, Strategy = UpdateStrategy.ReplaceSame } } },
+            Entries = new List<PlanEntry> { cacheEntry }
+        };
+        ApplyReport offReport = UpdateApplier.Apply(offPlan);
+        Check(!File.Exists(Path.Combine(disabledMapRoot, "saves", "World", "level.dat")), "disabled map extraction writes no saves files");
+        Check(offReport.MapExtracted == 0, "disabled map extraction reports no map files");
+    } finally { Clean(disabledMapRoot); }
+}
+
+// Each plan gets a unique stage directory, so two sessions cannot delete each other's staged files.
+{
+    string stageRoot = NewRoot();
+    try {
+        using UpdatePackage pkg = UpdatePackage.OpenLocal(Fixture("eapack_plan.zip"));
+        UpdatePlan first = UpdatePlanner.Build(pkg, stageRoot, "TestInstance");
+        UpdatePlan second = UpdatePlanner.Build(pkg, stageRoot, "TestInstance");
+        Check(!string.Equals(first.StageDirectory, second.StageDirectory, StringComparison.OrdinalIgnoreCase), "plans use unique stage directories");
+        Check(first.StageDirectory.StartsWith(Path.Combine(stageRoot, ".pcl-update", "stage"), StringComparison.OrdinalIgnoreCase), "unique stage stays in update directory");
+    } finally { Clean(stageRoot); }
+}
 
 // Local edits after planning abort before any write, and process lock blocks re-entrant Apply.
 {
@@ -544,7 +689,9 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
             ExpectedAlgorithm = "sha1", ExpectedHash = UpdateHashing.ComputeFileHash(archiveCache, "sha1"), ExpectedSize = new FileInfo(archiveCache).Length,
             Target = new PackageFile { RelativePath = ".pclmaps/map.pclmap", Source = UpdateSourceKind.Package, MapArchive = true }
         };
-        UpdatePlan rollbackMapPlan = new() { InstanceRoot = rollbackMapRoot, InstanceName = "TestInstance", PlanId = "map-rollback", StageDirectory = stage, Entries = new List<PlanEntry> { cacheEntry } };
+        UpdatePlan rollbackMapPlan = new() { InstanceRoot = rollbackMapRoot, InstanceName = "TestInstance", PlanId = "map-rollback", StageDirectory = stage,
+            Policies = new UpdatePolicySet { MapExtract = true, Groups = new Dictionary<string, PolicyGroup> { ["saves"] = new PolicyGroup { Key = "saves", Enabled = true, Strategy = UpdateStrategy.ReplaceSame } } },
+            Entries = new List<PlanEntry> { cacheEntry } };
         bool failed = false;
         try { UpdateApplier.Apply(rollbackMapPlan); } catch (Exception) { failed = true; }
         Check(failed, "map extraction failure is reported");

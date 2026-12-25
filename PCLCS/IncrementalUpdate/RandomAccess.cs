@@ -95,6 +95,49 @@ public sealed class RangeStream : Stream {
     protected override void Dispose(bool disposing) { base.Dispose(disposing); }
 }
 
+
+/// <summary>把逻辑条目流限制在其声明长度内；实际解压超出声明值时立即失败，避免压缩炸弹。</summary>
+internal sealed class BoundedReadStream : Stream {
+    private readonly Stream _inner;
+    private readonly long _limit;
+    private readonly string _name;
+    private long _read;
+
+    public BoundedReadStream(Stream inner, long limit, string name) {
+        _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+        _limit = Math.Max(0, limit);
+        _name = name ?? "数据";
+    }
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => _limit;
+    public override long Position { get => _read; set => throw new NotSupportedException(); }
+
+    public override int Read(byte[] buffer, int offset, int count) {
+        if (count <= 0) return 0;
+        if (_read >= _limit) {
+            if (_inner.ReadByte() >= 0) throw new InvalidDataException(_name + "实际解压长度超过声明长度");
+            return 0;
+        }
+        int allowed = (int)Math.Min((long)count, _limit - _read);
+        int read = _inner.Read(buffer, offset, allowed);
+        if (read > 0) _read += read;
+        return read;
+    }
+
+    public override void Flush() { }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing) {
+        if (disposing) _inner.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
 /// <summary>把流完整读出，带长度上限，避免压缩炸弹或损坏索引导致巨量分配。</summary>
 public static class StreamLimits {
     public static byte[] ReadAll(Stream stream, long maxBytes, string what = "数据") {

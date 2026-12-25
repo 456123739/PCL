@@ -31,6 +31,15 @@ public static class UpdatePlanner {
                 Strategy = strategy
             };
         }
+        // 地图压缩包会解压到 saves，即使包内没有 saves 文件也显示存档策略组，按该策略决定是否覆盖地图。
+        if (package.Files.Any(f => f.MapArchive) && !policies.Groups.ContainsKey("saves")) {
+            policies.Groups["saves"] = new PolicyGroup {
+                Key = "saves",
+                DisplayName = "saves",
+                Enabled = true,
+                Strategy = DefaultStrategyForGroup("saves")
+            };
+        }
         // 根目录 options.txt 沿用 Easier 的“保留键位”；其他根文件按“替换重名”。
         if (package.Files.Any(f => f.RelativePath.Equals("options.txt", StringComparison.OrdinalIgnoreCase))) {
             policies.PathStrategies["options.txt"] = UpdateStrategy.MergeKeys.ToString();
@@ -115,7 +124,6 @@ public static class UpdatePlanner {
         string root = Path.GetFullPath(instanceRoot);
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException("实例目录不存在：" + root);
         cancellation.ThrowIfCancellationRequested();
-        using UpdateProcessLock processLock = UpdateProcessLock.Acquire(root);
 
         UpdatePlan plan = new() {
             InstanceRoot = root,
@@ -126,7 +134,13 @@ public static class UpdatePlanner {
         foreach (string warning in package.Info.Warnings) AddWarning(plan, warning);
         foreach (string blocker in package.Info.BlockingErrors) if (!string.IsNullOrEmpty(blocker) && !plan.Errors.Contains(blocker)) plan.Errors.Add(blocker);
         try {
-            foreach (string recoveryWarning in UpdateApplier.Recover(root)) AddWarning(plan, recoveryWarning);
+            // 规划本身只读实例；只有确实存在中断日志时才短暂持有进程锁并恢复。
+            string pendingWork = Path.Combine(root, ".pcl-update", "work");
+            if (Directory.Exists(pendingWork)) {
+                using (UpdateProcessLock processLock = UpdateProcessLock.Acquire(root, 2000)) {
+                    foreach (string recoveryWarning in UpdateApplier.Recover(root)) AddWarning(plan, recoveryWarning);
+                }
+            }
         } catch (Exception ex) {
             plan.Errors.Add("恢复上次未完成的更新失败：" + ex.Message);
         }
@@ -210,7 +224,8 @@ public static class UpdatePlanner {
         }
 
         plan.PlanId = ComputePlanId(package);
-        plan.StageDirectory = Path.Combine(root, ".pcl-update", "stage", plan.PlanId);
+        plan.StageDirectory = Path.Combine(root, ".pcl-update", "stage", plan.PlanId + "-" + Guid.NewGuid().ToString("N"));
+        if (plan.Entries.Any(e => e.NeedsSource && e.Target != null && e.Target.MapArchive)) AddMapWarnings(plan);
         progress?.Invoke(1.0);
         return plan;
     }
@@ -287,6 +302,7 @@ public static class UpdatePlanner {
         }
         if (file.Optional && !exists) {
             entry.Change = UpdateChange.Skip;
+            entry.IncludeInManifest = false;
             entry.Reason = "可选文件本地不存在，不主动新增";
             plan.SkipCount++;
             return;
@@ -356,11 +372,11 @@ public static class UpdatePlanner {
         }
         if (entry.Change == UpdateChange.Modify) {
             if (strategy == UpdateStrategy.SkipSame) {
-                MarkSkip(entry, plan, "跳过重名：本地已存在同名文件");
+                MarkSkip(entry, plan, "跳过重名：本地已存在同名文件", includeInManifest: true);
                 return;
             }
             if (strategy == UpdateStrategy.SmartExclude && SmartExclude.IsProtected(path)) {
-                MarkSkip(entry, plan, "智能剔除：保留本地优化/渲染类配置");
+                MarkSkip(entry, plan, "智能剔除：保留本地优化/渲染类配置", includeInManifest: true);
                 return;
             }
         }
@@ -382,6 +398,28 @@ public static class UpdatePlanner {
         plan.WriteBytes += size;
         if (file.Source == UpdateSourceKind.Download) plan.DownloadBytes += size;
         else { plan.PackageReadBytes += size; plan.ExtractBytes += size; }
+    }
+
+    private static void AddMapWarnings(UpdatePlan plan) {
+        if (!plan.Policies.MapExtract) {
+            AddWarning(plan, "地图压缩包已关闭自动解压：只下载并保留 .pclmap 缓存，不会写入 saves。");
+            return;
+        }
+        if (!plan.Policies.Groups.TryGetValue("saves", out PolicyGroup saves) || !saves.Enabled) {
+            AddWarning(plan, "存档目录策略未启用：地图压缩包只下载 .pclmap 缓存，不会解压写入 saves。");
+            return;
+        }
+        switch (saves.Strategy) {
+            case UpdateStrategy.SkipSame:
+                AddWarning(plan, "地图压缩包将在下载并校验后按存档策略解压：只新增缺失文件，已有同名存档文件不会覆盖。");
+                break;
+            case UpdateStrategy.MergeKeys:
+                AddWarning(plan, "存档策略为「保留键位」，地图压缩包不会覆盖已有存档文件，只新增缺失文件。");
+                break;
+            default:
+                AddWarning(plan, "地图压缩包将在下载并校验后按存档策略解压：会覆盖 saves 中内容不同的同名地图文件，请检查存档目录策略。");
+                break;
+        }
     }
 
     private static bool IsMergeKeysCurrent(UpdatePackage package, PlanEntry entry, string localPath) {
@@ -433,9 +471,10 @@ public static class UpdatePlanner {
         return UpdateHashing.EqualsHex(actual, expected);
     }
 
-    private static void MarkSkip(PlanEntry entry, UpdatePlan plan, string reason) {
+    private static void MarkSkip(PlanEntry entry, UpdatePlan plan, string reason, bool includeInManifest = false) {
         entry.Change = UpdateChange.Skip;
         entry.NeedsSource = false;
+        entry.IncludeInManifest = includeInManifest;
         entry.Reason = reason;
         plan.SkipCount++;
     }
@@ -446,7 +485,8 @@ public static class UpdatePlanner {
         UpdatePolicySet result = new() {
             Groups = new Dictionary<string, PolicyGroup>(StringComparer.OrdinalIgnoreCase),
             PathStrategies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-            AllowInitialDelete = supplied.AllowInitialDelete
+            AllowInitialDelete = supplied.AllowInitialDelete,
+            MapExtract = supplied.MapExtract
         };
         foreach (KeyValuePair<string, PolicyGroup> pair in defaults.Groups) result.Groups[pair.Key] = pair.Value;
         foreach (KeyValuePair<string, string> pair in defaults.PathStrategies) result.PathStrategies[pair.Key] = pair.Value;

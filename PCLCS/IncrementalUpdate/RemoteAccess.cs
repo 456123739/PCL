@@ -206,25 +206,27 @@ public sealed class HttpRangeSource : IRandomAccessSource {
     }
 
     private static long SaveFull(HttpResponseMessage response, string temp, long expectedSize, string expectedSha1, Action<long, long> progress, CancellationToken cancellation, out string computedSha1) {
-        using FileStream file = new(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.SequentialScan);
-        using Stream stream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
-        using SHA1 sha1 = SHA1.Create();
-        byte[] buffer = new byte[1 << 20];
         long total = 0;
-        long totalLength = response.Content.Headers.ContentLength ?? -1;
-        while (true) {
-            cancellation.ThrowIfCancellationRequested();
-            int read = stream.Read(buffer, 0, buffer.Length);
-            if (read <= 0) break;
-            total += read;
-            if (expectedSize > 0 && total > expectedSize) throw new InvalidDataException("更新包大小超过资源记录");
-            file.Write(buffer, 0, read);
-            sha1.TransformBlock(buffer, 0, read, null, 0);
-            progress?.Invoke(total, totalLength);
+        string hash;
+        using (FileStream file = new(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.SequentialScan)) {
+            using Stream stream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
+            using SHA1 sha1 = SHA1.Create();
+            byte[] buffer = new byte[1 << 20];
+            long totalLength = response.Content.Headers.ContentLength ?? -1;
+            while (true) {
+                cancellation.ThrowIfCancellationRequested();
+                int read = stream.Read(buffer, 0, buffer.Length);
+                if (read <= 0) break;
+                total += read;
+                if (expectedSize > 0 && total > expectedSize) throw new InvalidDataException("更新包大小超过资源记录");
+                file.Write(buffer, 0, read);
+                sha1.TransformBlock(buffer, 0, read, null, 0);
+                progress?.Invoke(total, totalLength);
+            }
+            file.Flush(true);
+            sha1.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+            hash = UpdateHashing.Hex(sha1.Hash);
         }
-        file.Flush();
-        sha1.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-        string hash = UpdateHashing.Hex(sha1.Hash);
         computedSha1 = hash;
         if (expectedSize > 0 && total != expectedSize) throw new InvalidDataException($"更新包大小不符：预期 {expectedSize}，实际 {total}");
         if (!string.IsNullOrEmpty(expectedSha1)) {

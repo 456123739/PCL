@@ -41,6 +41,10 @@ Public Class UpdateSession
     End Sub
 
     Public Sub Dispose() Implements IDisposable.Dispose
+        Try
+            If Plan IsNot Nothing Then UpdateStager.ClearStage(Plan)
+        Catch
+        End Try
         Package?.Dispose()
     End Sub
 End Class
@@ -125,6 +129,25 @@ Public Module ModPackUpdate
 
     Public Sub ClearOnlineTarget()
         OnlineTarget = Nothing
+    End Sub
+
+    ''' <summary>启动游戏前恢复上次中断的更新，避免直接运行半写入的实例。</summary>
+    Public Sub RecoverBeforeLaunch(Instance As McInstance)
+        If Instance Is Nothing Then Return
+        Dim Root = Instance.PathIndie
+        If String.IsNullOrEmpty(Root) Then Return
+        Dim WorkDir = IO.Path.Combine(Root, ".pcl-update", "work")
+        If Not IO.Directory.Exists(WorkDir) Then Return
+        Try
+            Using ProcessLock = UpdateProcessLock.Acquire(Root, 1000)
+                Dim Warnings = UpdateApplier.Recover(Root)
+                For Each Warning In Warnings
+                    Logger.Warn("启动前恢复更新：" & Warning)
+                Next
+            End Using
+        Catch ex As Exception
+            Throw New Exception("上次更新中断且恢复失败，无法安全启动：" & ex.Message, ex)
+        End Try
     End Sub
 
     Public Sub ClearPending()

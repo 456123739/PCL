@@ -77,8 +77,18 @@
                         <TextBlock Text="完全匹配：新增、覆盖，并删除新版本中已移除的受管文件；替换重名：只覆盖重名文件；跳过重名：只新增缺失文件；保留键位：覆盖时保留本地 key_* 行；智能剔除：配置更新时保留优化/渲染类模组配置。"
                                    TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{DynamicResource ColorBrush5}" />
                         <StackPanel x:Name="PanPolicies" Margin="0,8,0,0" />
-                        <local:MyCheckBox x:Name="CheckInitialDelete" Margin="0,10,0,0" Height="24" Visibility="Collapsed"
-                                         Text="首次更新没有旧版本清单：允许「完全匹配」删除本地额外文件（可能误删自装 Mod/资源包）" />
+                        <StackPanel x:Name="PanInitialDelete" Margin="0,10,0,0" Visibility="Collapsed">
+                            <local:MyCheckBox x:Name="CheckInitialDelete" Height="24"
+                                             Text="首次更新时允许清理本地额外文件" />
+                            <TextBlock Text="没有旧版本清单时默认不会删除。勾选后仅对仍包含在新包中、且策略为「完全匹配」的目录删除本地未管理文件，可能误删自装 Mod / 资源包。"
+                                       TextWrapping="Wrap" Margin="26,2,0,0" Foreground="{DynamicResource ColorBrush5}" />
+                        </StackPanel>
+                        <StackPanel x:Name="PanMapExtract" Margin="0,10,0,0" Visibility="Collapsed">
+                            <local:MyCheckBox x:Name="CheckMapExtract" Height="24"
+                                             Text="将地图压缩包解压到存档目录" />
+                            <TextBlock Text="地图内文件受上方「存档」策略控制：默认「跳过重名」只新增缺失地图文件，不覆盖已有存档。取消勾选则只下载并保留 .pclmap 缓存。"
+                                       TextWrapping="Wrap" Margin="26,2,0,0" Foreground="{DynamicResource ColorBrush5}" />
+                        </StackPanel>
                         <local:MyHint x:Name="HintPathStrategies" Theme="Blue" Margin="0,8,0,0" Visibility="Collapsed" />
                     </StackPanel>
                 </local:MyCard>

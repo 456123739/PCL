@@ -42,9 +42,11 @@ public sealed class ZipPackageReader : IDisposable {
         if (entry.Flags != 0 && ((entry.Flags & 0x1) != 0 || (entry.Flags & 0x40) != 0)) throw new InvalidDataException("不支持加密的 ZIP 条目");
         long dataOffset = GetDataOffset(entry);
         RangeStream compressed = new(_source, dataOffset, entry.CompressedSize);
-        if (entry.CompressionMethod == 0) return compressed;
-        if (entry.CompressionMethod == 8) return new DeflateStream(compressed, CompressionMode.Decompress, leaveOpen: false);
-        throw new InvalidDataException($"不支持的 ZIP 压缩方法：{entry.CompressionMethod}（{entry.RawName}）");
+        Stream raw;
+        if (entry.CompressionMethod == 0) raw = compressed;
+        else if (entry.CompressionMethod == 8) raw = new DeflateStream(compressed, CompressionMode.Decompress, leaveOpen: false);
+        else throw new InvalidDataException($"不支持的 ZIP 压缩方法：{entry.CompressionMethod}（{entry.RawName}）");
+        return new BoundedReadStream(raw, entry.LogicalSize, "ZIP 条目 " + entry.RawName + " ");
     }
 
     public byte[] ReadAll(PackageEntry entry, long maxBytes = 64L << 20) {

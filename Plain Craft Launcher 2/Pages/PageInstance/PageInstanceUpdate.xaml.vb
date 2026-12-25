@@ -24,6 +24,7 @@ Public Class PageInstanceUpdate
         BuildLoader = New LoaderTask(Of PlanBuildInput, UpdatePlan)("重新计算更新计划", AddressOf BuildWorker)
         AddHandler BuildLoader.OnStateChangedUi, AddressOf BuildStateChanged
         AddHandler CheckInitialDelete.Change, AddressOf InitialDeleteChanged
+        AddHandler CheckMapExtract.Change, AddressOf MapExtractChanged
         _loadersReady = True
         AddHandler Me.PageEnter, AddressOf PageEntered
     End Sub
@@ -41,9 +42,14 @@ Public Class PageInstanceUpdate
         ActivatePending()
         Dim IsAnalyzing = _request IsNot Nothing AndAlso AnalyzeLoader IsNot Nothing AndAlso AnalyzeLoader.State = LoadState.Loading
         If _request IsNot Nothing AndAlso Not IsAnalyzing AndAlso _session IsNot Nothing Then
-            ' 页面隐藏期间本地文件可能被其他任务修改；回来时按当前文件重新比较，并保留用户策略。
             ShowPlan(False)
-            StartPolicyRebuild()
+            If _session.KeepAlive Then
+                LabPlanStatus.Text = "更新正在后台应用，完成后会自动刷新当前版本。"
+                BtnApply.IsEnabled = False
+            Else
+                ' 页面隐藏期间本地文件可能被其他任务修改；回来时按当前文件重新比较，并保留用户策略。
+                StartPolicyRebuild()
+            End If
         ElseIf _request Is Nothing AndAlso _session Is Nothing AndAlso Not IsAnalyzing Then
             ShowIdle()
         End If
@@ -74,6 +80,8 @@ Public Class PageInstanceUpdate
             Message = $"{NewInstance.Name} 的整合包更新已完成。"
         Else
             Message = $"{NewInstance.Name} 的整合包更新已完成：新增 {Report.Added}，覆盖 {Report.Modified}，删除 {Report.Deleted}，跳过 {Report.Skipped}。"
+            If Report.MapExtracted > 0 Then Message &= $" 已解压地图文件 {Report.MapExtracted} 个。"
+            If Report.MapSkipped > 0 Then Message &= $" 按存档策略跳过地图文件 {Report.MapSkipped} 个。"
             If Report.Warnings IsNot Nothing AndAlso Report.Warnings.Count > 0 Then Message &= " " & If(Report.Warnings(0), "")
         End If
         '共享的更新页可能正在为另一个版本分析或显示计划；不要把 A 的成功提示显示到 B 上。
@@ -209,8 +217,10 @@ Public Class PageInstanceUpdate
                 End If
             Case LoadState.Finished
                 If IsCurrent AndAlso Task.Output IsNot Nothing AndAlso Not _rebuildRequested Then
+                    Dim OldPlan = _session.Plan
                     _session.Plan = Task.Output
                     _session.Policies = Task.Output.Policies
+                    If OldPlan IsNot Nothing AndAlso Not PathUtils.IsSame(OldPlan.StageDirectory, Task.Output.StageDirectory) Then UpdateStager.ClearStage(OldPlan)
                     ShowPlan(False)
                     If Task.Output.CanApply AndAlso (Task.Output.AddCount + Task.Output.ModifyCount + Task.Output.DeleteCount) > 0 Then
                         LabPlanStatus.Text = "已按当前策略重新计算完成。"
@@ -290,8 +300,14 @@ Public Class PageInstanceUpdate
         If _request IsNot Nothing AndAlso _session Is Nothing Then
             StartAnalysis(_request)
         ElseIf _session IsNot Nothing Then
-            ' 刷新重新比较当前文件，但保留用户调整过的策略；只有“重新分析更新包”才回到默认策略。
-            StartPolicyRebuild()
+            If _session.KeepAlive Then
+                ShowPlan(False)
+                LabPlanStatus.Text = "更新正在后台应用，完成后会自动刷新当前版本。"
+                BtnApply.IsEnabled = False
+            Else
+                ' 刷新重新比较当前文件，但保留用户调整过的策略；只有“重新分析更新包”才回到默认策略。
+                StartPolicyRebuild()
+            End If
         Else
             ShowIdle()
         End If
@@ -415,11 +431,11 @@ Public Class PageInstanceUpdate
         End If
 
         Dim DetailLines As New List(Of String)
+        Dim ChangedMapArchives = Plan.Entries.Where(Function(E) E.NeedsSource AndAlso E.Target IsNot Nothing AndAlso E.Target.MapArchive).ToList()
+        Dim DetailEntries = Plan.Entries.Where(Function(E) E.Change <> PCLCS.IncrementalUpdate.UpdateChange.Unchanged).
+                                OrderBy(Function(E) DetailPriority(E.Change)).ThenBy(Function(E) E.RelativePath).ToList()
         Dim DetailShown = 0
-        Dim DetailTotal = 0
-        For Each Entry In Plan.Entries
-            If Entry.Change = PCLCS.IncrementalUpdate.UpdateChange.Unchanged Then Continue For
-            DetailTotal += 1
+        For Each Entry In DetailEntries
             If DetailShown >= 1200 Then Continue For
             Dim Label As String
             Select Case Entry.Change
@@ -434,15 +450,34 @@ Public Class PageInstanceUpdate
             DetailLines.Add($"{Label}  {Entry.RelativePath}{StrategyText}{ReasonText}")
             DetailShown += 1
         Next
+        If ChangedMapArchives.Count > 0 Then
+            Dim MapSavesGroup As PolicyGroup = Nothing
+            Dim MapSavesEnabled = Plan.Policies.Groups.TryGetValue("saves", MapSavesGroup) AndAlso MapSavesGroup.Enabled
+            For Each MapEntry In ChangedMapArchives
+                Dim MapMode As String
+                If Not Plan.Policies.MapExtract Then
+                    MapMode = "已关闭解压，仅保留缓存"
+                ElseIf Not MapSavesEnabled Then
+                    MapMode = "存档策略未启用，仅保留缓存"
+                ElseIf MapSavesGroup.Strategy = UpdateStrategy.SkipSame Then
+                    MapMode = "下载后按存档策略仅新增缺失地图文件"
+                Else
+                    MapMode = "下载后按存档策略更新地图文件"
+                End If
+                DetailLines.Add($"地图解压  {MapEntry.RelativePath} → saves/  [{MapMode}]")
+            Next
+        End If
         If DetailLines.Count = 0 Then DetailLines.Add("没有需要变更的文件。")
-        If DetailTotal > DetailShown Then DetailLines.Add($"……仍有 {DetailTotal - DetailShown} 项未列出，请缩小勾选范围或按策略处理。")
+        If DetailEntries.Count > DetailShown Then DetailLines.Add($"……仍有 {DetailEntries.Count - DetailShown} 项未列出（删除、覆盖项已优先展示）；请调整策略或缩小更新范围。")
         TextDetails.Text = String.Join(vbCrLf, DetailLines)
         CardDetails.Visibility = Visibility.Visible
 
         BuildPolicyRows(Plan)
         _updatingPolicyUi = True
-        CheckInitialDelete.Visibility = If(Plan.HasPreviousManifest, Visibility.Collapsed, Visibility.Visible)
+        PanInitialDelete.Visibility = If(Plan.HasPreviousManifest, Visibility.Collapsed, Visibility.Visible)
         CheckInitialDelete.Checked = Plan.Policies.AllowInitialDelete
+        PanMapExtract.Visibility = If(ChangedMapArchives.Count > 0, Visibility.Visible, Visibility.Collapsed)
+        CheckMapExtract.Checked = Plan.Policies.MapExtract
         _updatingPolicyUi = False
         If Plan.Policies.PathStrategies.Count > 0 Then
             HintPathStrategies.Text = $"另有 {Plan.Policies.PathStrategies.Count} 条逐文件/子目录策略（例如 options.txt 保留键位）优先于目录策略应用，不在此逐条显示。"
@@ -529,6 +564,21 @@ Public Class PageInstanceUpdate
         StartPolicyRebuild()
     End Sub
 
+    Private Sub MapExtractChanged(Sender As Object, ByUser As Boolean)
+        If _updatingPolicyUi OrElse Not ByUser OrElse _session Is Nothing Then Return
+        _session.Policies.MapExtract = CheckMapExtract.Checked
+        StartPolicyRebuild()
+    End Sub
+
+    Private Function DetailPriority(Change As PCLCS.IncrementalUpdate.UpdateChange) As Integer
+        Select Case Change
+            Case PCLCS.IncrementalUpdate.UpdateChange.Delete : Return 0
+            Case PCLCS.IncrementalUpdate.UpdateChange.Modify : Return 1
+            Case PCLCS.IncrementalUpdate.UpdateChange.Add : Return 2
+            Case Else : Return 3
+        End Select
+    End Function
+
     Private Function PackageLoaderKind(Info As UpdatePackageInfo) As String
         Dim Raw = If(Info Is Nothing OrElse Info.Loader Is Nothing, "", Info.Loader.ToLowerInvariant())
         If Raw.Contains("neoforge") Then Return "NeoForge"
@@ -597,6 +647,11 @@ Public Class PageInstanceUpdate
 
     Private Sub StartPolicyRebuild()
         If _session Is Nothing OrElse _session.Plan Is Nothing Then Return
+        If _session.KeepAlive Then
+            LabPlanStatus.Text = "更新正在后台应用，完成后会自动刷新当前版本。"
+            BtnApply.IsEnabled = False
+            Return
+        End If
         If _updatingPolicyUi Then Return
         If BuildLoader.State = LoadState.Loading Then
             _rebuildRequested = True
@@ -630,6 +685,7 @@ Public Class PageInstanceUpdate
             Result.PathStrategies(Pair.Key) = Pair.Value
         Next
         Result.AllowInitialDelete = Source.AllowInitialDelete
+        Result.MapExtract = Source.MapExtract
         Return Result
     End Function
 
@@ -666,6 +722,10 @@ Public Class PageInstanceUpdate
 
     Private Sub BtnApply_Click(sender As Object, e As EventArgs) Handles BtnApply.Click
         If _session Is Nothing OrElse _session.Plan Is Nothing Then Return
+        If _session.KeepAlive Then
+            Hint("更新正在后台应用，请等待任务完成。", HintType.Blue)
+            Return
+        End If
         If BuildLoader.State = LoadState.Loading Then
             Hint("请等待更新策略重新计算完成。", HintType.Red)
             Return
@@ -693,6 +753,20 @@ Public Class PageInstanceUpdate
         End If
         If Not Plan.HasPreviousManifest AndAlso Plan.DeleteCount > 0 Then
             Message.AppendLine("首次更新没有旧版本清单，且已允许「完全匹配」删除本地未管理文件；请确认没有需要保留的自装 Mod/资源包。")
+        End If
+        Dim ChangedMapCount = Plan.Entries.Count(Function(E) E.NeedsSource AndAlso E.Target IsNot Nothing AndAlso E.Target.MapArchive)
+        If ChangedMapCount > 0 Then
+            Dim SavesPolicy As PolicyGroup = Nothing
+            Dim SavesEnabled = Plan.Policies.Groups.TryGetValue("saves", SavesPolicy) AndAlso SavesPolicy.Enabled
+            If Not Plan.Policies.MapExtract Then
+                Message.AppendLine($"包含 {ChangedMapCount} 个地图压缩包：已关闭地图解压，只下载并保留 .pclmap 缓存。")
+            ElseIf Not SavesEnabled Then
+                Message.AppendLine($"包含 {ChangedMapCount} 个地图压缩包：存档策略未启用，不会解压写入 saves。")
+            ElseIf SavesPolicy.Strategy = UpdateStrategy.SkipSame OrElse SavesPolicy.Strategy = UpdateStrategy.MergeKeys Then
+                Message.AppendLine($"包含 {ChangedMapCount} 个地图压缩包：下载后按存档策略解压，只新增缺失的地图文件，不覆盖已有存档。")
+            Else
+                Message.AppendLine($"包含 {ChangedMapCount} 个地图压缩包：下载后按存档策略解压到 saves，会覆盖内容不同的同名地图文件，请确认存档策略。")
+            End If
         End If
         Dim CurrentVersion = If(Session.Instance.Version Is Nothing, "", Session.Instance.Version.VanillaName)
         Dim PackageVersion = If(Plan.Package Is Nothing, "", Plan.Package.GameVersion)
@@ -727,15 +801,10 @@ Public Class PageInstanceUpdate
             Sub(Task As LoaderTask(Of Integer, Integer))
                 UpdateStager.VerifyStaged(Plan, Task.CreateCancellationToken())
             End Sub) With {.ProgressWeight = 0.5})
-        Loaders.Add(New LoaderTask(Of Integer, ApplyReport)("应用更新",
-            Sub(Task As LoaderTask(Of Integer, ApplyReport))
-                Dim Report = UpdateApplier.Apply(Plan, Sub(P) Task.Progress = P, Task.CreateCancellationToken())
-                Session.LastReport = Report
-                Task.Output = Report
-            End Sub) With {.ProgressWeight = 2.0})
+        Dim ApplyTask As New UpdateApplyTask(Plan, Session) With {.ProgressWeight = 2.0}
+        Loaders.Add(ApplyTask)
 
-
-        Dim Loader As New LoaderCombo(Of String)(Session.Instance.Name & " 整合包更新", Loaders) With {
+        Dim Loader As New DeferredCancelLoaderCombo(Of String)(Session.Instance.Name & " 整合包更新", Loaders) With {
             .OnStateChanged =
             Sub(CurrentLoader)
                 Select Case CurrentLoader.State

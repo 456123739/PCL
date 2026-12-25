@@ -181,6 +181,8 @@ public sealed class UpdatePolicySet {
     public Dictionary<string, string> PathStrategies { get; set; } = new();
     /// <summary>首次更新没有旧清单时，是否允许“完全匹配”删除本地未管理文件。默认关闭以防误删。</summary>
     public bool AllowInitialDelete { get; set; }
+    /// <summary>是否把地图压缩包解压到 saves；关闭则只保留 .pclmap 缓存。默认开启。</summary>
+    public bool MapExtract { get; set; } = true;
 
     public PolicyGroup GetGroup(string key) {
         return Groups.TryGetValue(key, out PolicyGroup group) ? group : null;
@@ -227,6 +229,8 @@ public sealed class PlanEntry {
     /// <summary>计划生成时本地文件的 SHA1；应用前复核本地未被修改。</summary>
     public string LocalSha1 { get; set; }
     public bool NeedsSource { get; set; }
+    /// <summary>该条目是否属于本次受管文件；用户禁用目录、Unsupported 或不安全项不得写入清单。</summary>
+    public bool IncludeInManifest { get; set; } = true;
     public bool UserModified { get; set; }
     public bool DeletionAllowed { get; set; }
     public string Reason { get; set; } = "";
@@ -284,4 +288,8 @@ public sealed class ApplyReport {
     public bool RolledBack { get; set; }
     public string Message { get; set; } = "";
     public List<string> Warnings { get; set; } = new();
+    /// <summary>本次应用实际解压的地图文件数。</summary>
+    public int MapExtracted { get; set; }
+    /// <summary>按存档策略跳过或内容相同而未写入的地图文件数。</summary>
+    public int MapSkipped { get; set; }
 }

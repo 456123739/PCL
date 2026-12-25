@@ -122,6 +122,7 @@ public sealed class Eapk2PackageReader : IDisposable {
         if (entries.Count > MaxEntries) throw new InvalidDataException("EAPK2 条目过多");
         HashSet<string> seen = new(StringComparer.Ordinal);
         long totalLogical = 0;
+        long totalStored = 0;
         for (int i = 0; i < entries.Count; i++) {
             JObject item = entries[i] as JObject ?? throw new InvalidDataException($"EAPK2 条目 {i} 不是对象");
             string name = item["name"]?.ToString();
@@ -132,6 +133,8 @@ public sealed class Eapk2PackageReader : IDisposable {
             if (size < 0 || stored < 0 || size > MaxLogicalSize || stored > MaxLogicalSize) throw new InvalidDataException(name + " 的大小超出上限");
             totalLogical += size;
             if (totalLogical > MaxTotalLogical) throw new InvalidDataException("EAPK2 条目逻辑总大小超出上限");
+            totalStored += stored;
+            if (totalStored > MaxTotalLogical) throw new InvalidDataException("EAPK2 条目存储总大小超出上限");
             string transform = item["transform"]?.ToString();
             PackageTransform transform2;
             if (string.IsNullOrEmpty(transform)) transform2 = PackageTransform.None;
@@ -155,6 +158,7 @@ public sealed class Eapk2PackageReader : IDisposable {
                 entry.InlineBase64 = b64;
                 if (Convert.FromBase64String(b64).Length != size) throw new InvalidDataException("EAPK2 内联数据长度与声明不符：" + name);
             } else {
+                if (transform2 == PackageTransform.None && stored != size) throw new InvalidDataException("EAPK2 未变换条目存储大小与逻辑大小不符：" + name);
                 JArray chunks = item["chunks"] as JArray ?? throw new InvalidDataException("EAPK2 chunks 不是数组：" + name);
                 long total = 0;
                 foreach (JToken chunkToken in chunks) {
@@ -176,13 +180,14 @@ public sealed class Eapk2PackageReader : IDisposable {
 
     public Stream OpenLogical(PackageEntry entry) {
         if (entry == null) throw new ArgumentNullException(nameof(entry));
-        if (entry.Inline) return new MemoryStream(Convert.FromBase64String(entry.InlineBase64), false);
+        if (entry.Inline) return new BoundedReadStream(new MemoryStream(Convert.FromBase64String(entry.InlineBase64), false), entry.LogicalSize, "EAPK2 条目 " + entry.RawName + " ");
         if (entry.Transform != PackageTransform.None) {
             byte[] blob = ReadChunks(entry);
             byte[] decoded = entry.Transform == PackageTransform.Jar ? JarTransform.Decode(blob) : McaTransform.Restore(blob);
-            return new MemoryStream(decoded, false);
+            if (decoded.LongLength != entry.LogicalSize) throw new InvalidDataException("EAPK2 变换后长度与声明不符：" + entry.RawName);
+            return new BoundedReadStream(new MemoryStream(decoded, false), entry.LogicalSize, "EAPK2 条目 " + entry.RawName + " ");
         }
-        return new Eapk2EntryStream(this, entry);
+        return new BoundedReadStream(new Eapk2EntryStream(this, entry), entry.LogicalSize, "EAPK2 条目 " + entry.RawName + " ");
     }
 
     private byte[] ReadChunks(PackageEntry entry) {

@@ -208,10 +208,14 @@ public static class UpdateStager {
         using HashCapture capture = new(extraAlgorithm);
         using Stream input = package.OpenLogical(entry);
         byte[] buffer = new byte[1 << 20];
+        long entryRead = 0;
         while (true) {
             cancellation.ThrowIfCancellationRequested();
             int read = input.Read(buffer, 0, buffer.Length);
             if (read <= 0) break;
+            entryRead += read;
+            if (entry.LogicalSize >= 0 && entryRead > entry.LogicalSize)
+                throw new InvalidDataException("更新包条目实际长度超过声明：" + entry.RawName);
             capture.Update(buffer, 0, read);
             if (output != null) output.Write(buffer, 0, read);
             processed += read;
@@ -287,8 +291,8 @@ public static class UpdateStager {
         try {
             if (plan != null && !string.IsNullOrEmpty(plan.StageDirectory) && Directory.Exists(plan.StageDirectory)) {
                 string full = Path.GetFullPath(plan.StageDirectory);
-                string expected = Path.GetFullPath(Path.Combine(plan.InstanceRoot, ".pcl-update", "stage", plan.PlanId));
-                if (!string.Equals(full, expected, StringComparison.OrdinalIgnoreCase)) return;
+                string expectedPrefix = Path.GetFullPath(Path.Combine(plan.InstanceRoot, ".pcl-update", "stage", plan.PlanId + "-"));
+                if (!full.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase)) return;
                 if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) return;
                 Directory.Delete(full, true);
             }

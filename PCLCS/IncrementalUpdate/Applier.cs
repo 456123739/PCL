@@ -18,6 +18,8 @@ public sealed class UpdateJournalOperation {
     public bool OriginalExisted { get; set; }
     public string State { get; set; } = "Pending";
     public string BackupRelative { get; set; } = "";
+    /// <summary>开始备份前记录的本地文件 SHA1；执行前再次核对，防止计划期间或等待期间被改写。</summary>
+    public string OriginalSha1 { get; set; } = "";
     /// <summary>MapExtract：地图缓存（相对实例）与压缩包内条目名。</summary>
     public string ArchiveSource { get; set; } = "";
     public string ArchiveEntryName { get; set; } = "";
@@ -53,7 +55,7 @@ public static class UpdateApplier {
         using ArchivePool archives = new();
         List<string> recoveryWarnings = UpdateApplier.Recover(root).ToList();
         UpdateStager.VerifyStaged(plan, cancellation);
-        List<UpdateJournalOperation> operations = BuildOperations(plan, root, archives);
+        List<UpdateJournalOperation> operations = BuildOperations(plan, root, archives, out int mapSkipped);
         EnsureFreeSpace(plan, root, operations);
         string session = Guid.NewGuid().ToString("N");
         string workDir = Path.Combine(root, UpdateDirectory, "work", session);
@@ -101,7 +103,9 @@ public static class UpdateApplier {
                 Deleted = plan.DeleteCount,
                 Skipped = plan.SkipCount,
                 Message = "更新完成",
-                Warnings = recoveryWarnings
+                Warnings = recoveryWarnings,
+                MapExtracted = operations.Count(o => o.Kind == "MapExtract"),
+                MapSkipped = mapSkipped
             };
         } catch (OperationCanceledException) {
             RollbackOrThrow(root, workDir, journal, journalPath);
@@ -116,9 +120,10 @@ public static class UpdateApplier {
         }
     }
 
-    private static List<UpdateJournalOperation> BuildOperations(UpdatePlan plan, string root, ArchivePool archives) {
+    private static List<UpdateJournalOperation> BuildOperations(UpdatePlan plan, string root, ArchivePool archives, out int mapSkipped) {
         List<UpdateJournalOperation> operations = new();
         HashSet<string> seenTargets = new(StringComparer.OrdinalIgnoreCase);
+        mapSkipped = 0;
         foreach (PlanEntry entry in plan.Entries) {
             if (entry.Change == UpdateChange.Delete) {
                 string full = PathSafety.CombineWithin(root, entry.RelativePath);
@@ -128,7 +133,8 @@ public static class UpdateApplier {
                 operations.Add(new UpdateJournalOperation {
                     RelativePath = entry.RelativePath,
                     Kind = "Delete",
-                    OriginalExisted = true
+                    OriginalExisted = true,
+                    OriginalSha1 = entry.LocalSha1
                 });
             } else if (entry.NeedsSource && (entry.Change == UpdateChange.Add || entry.Change == UpdateChange.Modify)) {
                 string full = PathSafety.CombineWithin(root, entry.RelativePath);
@@ -140,27 +146,43 @@ public static class UpdateApplier {
                 operations.Add(new UpdateJournalOperation {
                     RelativePath = entry.RelativePath,
                     Kind = entry.Strategy == UpdateStrategy.MergeKeys ? "MergeKeys" : (entry.Change == UpdateChange.Add ? "Add" : "Modify"),
-                    OriginalExisted = exists
+                    OriginalExisted = exists,
+                    OriginalSha1 = entry.LocalSha1
                 });
             }
         }
-        // 地图压缩包属于同一事务：先枚举出解压目标，随后逐文件备份并应用到 saves。
+        // 地图压缩包属于同一事务：按存档策略枚举解压目标，随后逐文件备份并应用。
+        PolicyGroup mapPolicy = null;
+        bool extractMaps = plan.Policies.MapExtract &&
+                           plan.Policies.Groups.TryGetValue("saves", out mapPolicy) && mapPolicy.Enabled;
+        UpdateStrategy mapStrategy = mapPolicy?.Strategy ?? UpdateStrategy.SkipSame;
         foreach (PlanEntry entry in plan.Entries) {
             if (!entry.NeedsSource || entry.Target == null || !entry.Target.MapArchive) continue;
             if (entry.Change != UpdateChange.Add && entry.Change != UpdateChange.Modify) continue;
+            if (!extractMaps) continue;
             ZipPackageReader zip = archives.Get(plan, entry.RelativePath);
             foreach (PackageEntry archiveEntry in zip.Entries) {
                 if (archiveEntry.IsDirectory) continue;
                 string relative = PathSafety.NormalizeRelative(archiveEntry.RawName);
                 string extractRelative = "saves/" + relative;
-                if (!seenTargets.Add(extractRelative)) throw new IOException("地图条目与更新目标冲突或重复：" + extractRelative);
                 string full = PathSafety.CombineWithin(root, extractRelative);
                 PathSafety.EnsureNoReparsePoint(root, extractRelative);
                 if (Directory.Exists(full)) throw new IOException("地图解压目标是目录：" + extractRelative);
+                bool exists = File.Exists(full);
+                if (exists) {
+                    long localSize = new FileInfo(full).Length;
+                    if ((mapStrategy == UpdateStrategy.SkipSame || mapStrategy == UpdateStrategy.MergeKeys) ||
+                        (localSize == archiveEntry.LogicalSize && UpdateHashing.Crc32File(full) == archiveEntry.Crc32)) {
+                        mapSkipped++;
+                        continue;
+                    }
+                }
+                if (!seenTargets.Add(extractRelative)) throw new IOException("地图条目与更新目标冲突或重复：" + extractRelative);
                 operations.Add(new UpdateJournalOperation {
                     RelativePath = extractRelative,
                     Kind = "MapExtract",
-                    OriginalExisted = File.Exists(full),
+                    OriginalExisted = exists,
+                    OriginalSha1 = exists ? UpdateHashing.ComputeFileHash(full, "sha1") : "",
                     ArchiveSource = entry.RelativePath,
                     ArchiveEntryName = archiveEntry.RawName,
                     LogicalSize = archiveEntry.LogicalSize
@@ -177,6 +199,11 @@ public static class UpdateApplier {
         if (Directory.Exists(target)) throw new IOException("目标是目录：" + op.RelativePath);
         if (op.OriginalExisted && !File.Exists(target)) throw new IOException("目标文件不存在：" + op.RelativePath);
         if (!op.OriginalExisted && File.Exists(target)) throw new IOException("目标文件已存在：" + op.RelativePath);
+        if (op.OriginalExisted && !string.IsNullOrEmpty(op.OriginalSha1)) {
+            string actualSha1 = UpdateHashing.ComputeFileHash(target, "sha1");
+            if (!UpdateHashing.EqualsHex(actualSha1, op.OriginalSha1))
+                throw new IOException("本地文件在计划或等待期间发生变化，已中止：" + op.RelativePath);
+        }
         op.BackupRelative = "backup/" + op.RelativePath;
         string backup = PathSafety.CombineWithin(workDir, op.BackupRelative);
 
@@ -265,22 +292,30 @@ public static class UpdateApplier {
         ZipPackageReader zip = archives.Get(plan, op.ArchiveSource);
         PackageEntry archiveEntry = zip.Entries.FirstOrDefault(e => !e.IsDirectory && e.RawName == op.ArchiveEntryName);
         if (archiveEntry == null) throw new InvalidDataException("地图压缩包中找不到条目：" + op.ArchiveEntryName);
-        using (Stream input = zip.OpenLogical(archiveEntry))
-        using (FileStream output = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.SequentialScan)) {
-            input.CopyTo(output, 1 << 20);
-            output.Flush(true);
+        bool moved = false;
+        try {
+            using (Stream input = zip.OpenLogical(archiveEntry))
+            using (FileStream output = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.SequentialScan)) {
+                input.CopyTo(output, 1 << 20);
+                output.Flush(true);
+            }
+            if (new FileInfo(temporary).Length != archiveEntry.LogicalSize)
+                throw new InvalidDataException("地图条目解压大小不符：" + op.RelativePath);
+            if (UpdateHashing.Crc32File(temporary) != archiveEntry.Crc32)
+                throw new InvalidDataException("地图条目 CRC 校验失败：" + op.RelativePath);
+            op.State = "Installing";
+            SaveJournal(journalPath, journal);
+            if (File.Exists(target)) File.Replace(temporary, target, null, true);
+            else File.Move(temporary, target);
+            moved = true;
+            op.State = "Installed";
+            SaveJournal(journalPath, journal);
+            Report(progress, total, index + 1);
+        } finally {
+            if (!moved) {
+                try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+            }
         }
-        if (new FileInfo(temporary).Length != archiveEntry.LogicalSize)
-            throw new InvalidDataException("地图条目解压大小不符：" + op.RelativePath);
-        if (UpdateHashing.Crc32File(temporary) != archiveEntry.Crc32)
-            throw new InvalidDataException("地图条目 CRC 校验失败：" + op.RelativePath);
-        op.State = "Installing";
-        SaveJournal(journalPath, journal);
-        if (File.Exists(target)) File.Replace(temporary, target, null, true);
-        else File.Move(temporary, target);
-        op.State = "Installed";
-        SaveJournal(journalPath, journal);
-        Report(progress, total, index + 1);
     }
 
     private static void Report(Action<double> progress, int total, int done) {
@@ -315,18 +350,22 @@ public static class UpdateApplier {
         // 以便下次继续识别它；包中已移除的旧文件不会凭空复活。
         foreach (PlanEntry entry in plan.Entries) {
             PackageFile file = entry.Target;
-            if (file == null) continue;
+            if (file == null || !entry.IncludeInManifest) continue;
             if (PathSafety.IsProtected(file.RelativePath, plan.InstanceName)) continue;
             string target;
             try {
                 target = PathSafety.CombineWithin(root, file.RelativePath);
                 if (!File.Exists(target)) continue;
             } catch { continue; }
-            string sha1 = UpdateHashing.ComputeFileHash(target, "sha1");
-            manifest.Files[file.RelativePath] = new AppliedManifestFile {
-                Sha1 = sha1,
-                Size = new FileInfo(target).Length
-            };
+            try {
+                string sha1 = UpdateHashing.ComputeFileHash(target, "sha1");
+                manifest.Files[file.RelativePath] = new AppliedManifestFile {
+                    Sha1 = sha1,
+                    Size = new FileInfo(target).Length
+                };
+            } catch {
+                // 单个文件读取失败不应在写入完成后把整次更新回滚；不把它记为受管文件。
+            }
         }
         return manifest;
     }
@@ -501,6 +540,7 @@ public static class UpdateApplier {
 
     public static IReadOnlyList<string> Recover(string instanceRoot) {
         List<string> warnings = new();
+        List<string> failures = new();
         string root = Path.GetFullPath(instanceRoot);
         string updateDir = Path.Combine(root, UpdateDirectory);
         if (File.Exists(updateDir)) throw new IOException(".pcl-update 被文件占用");
@@ -511,7 +551,7 @@ public static class UpdateApplier {
         if ((File.GetAttributes(workRoot) & FileAttributes.ReparsePoint) != 0) throw new IOException(".pcl-update/work 是符号链接");
         foreach (string directory in Directory.GetDirectories(workRoot)) {
             if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) {
-                warnings.Add("未处理的更新工作目录是符号链接，已跳过：" + directory);
+                failures.Add("更新工作目录是符号链接：" + directory);
                 continue;
             }
             string journalPath = Path.Combine(directory, JournalFileName);
@@ -519,10 +559,13 @@ public static class UpdateApplier {
             UpdateJournal journal;
             try { journal = JsonConvert.DeserializeObject<UpdateJournal>(File.ReadAllText(journalPath)); }
             catch (Exception ex) {
-                warnings.Add("无法读取未完成的更新日志：" + directory + "：" + ex.Message);
+                failures.Add("无法读取未完成的更新日志（" + directory + "）：" + ex.Message);
                 continue;
             }
-            if (journal == null) continue;
+            if (journal == null) {
+                failures.Add("更新日志为空：" + directory);
+                continue;
+            }
             try {
                 ValidateJournal(journal, root, directory);
                 if (journal.Phase == "installed") {
@@ -547,12 +590,14 @@ public static class UpdateApplier {
                     Rollback(root, directory, journal, journalPath);
                     warnings.Add("上次更新中断，已按日志回滚。");
                 } else {
-                    warnings.Add("未知的更新日志状态：" + journal.Phase + "（" + directory + "）");
+                    failures.Add("未知的更新日志状态：" + journal.Phase + "（" + directory + "）");
                 }
             } catch (Exception ex) {
-                warnings.Add("恢复未完成的更新失败（" + directory + "）：" + ex.Message);
+                failures.Add("恢复未完成的更新失败（" + directory + "）：" + ex.Message);
             }
         }
+        if (failures.Count > 0)
+            throw new InvalidOperationException("恢复上次未完成的更新失败：" + string.Join("；", failures));
         return warnings;
     }
 
