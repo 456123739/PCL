@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -13,6 +14,7 @@ namespace PCLPatcher
         private readonly PatchService _service;
         private readonly string _payloadError;
         private readonly string _logPath;
+        private readonly string _lastTargetFile;
         private readonly object _logLock = new object();
         private TargetInfo _target;
         private bool _busy;
@@ -37,6 +39,7 @@ namespace PCLPatcher
 
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             _logPath = Path.Combine(local, "PCLPatcher", "logs", "patcher.log");
+            _lastTargetFile = Path.Combine(local, "PCLPatcher", "last_target.txt");
             try
             {
                 PayloadInfo payload = PayloadStore.Load();
@@ -57,21 +60,21 @@ namespace PCLPatcher
             };
             Label instruction = new Label
             {
-                Text = "把 PCL 快捷方式（.lnk）拖到本窗口，即可把本工具内置的 PCL 覆盖到现有程序；原文件会先完整备份，之后可在本窗口一键还原。\r\n不会修改 PCL 的配置、日志或 .minecraft 存档。",
+                Text = "把 PCL 快捷方式（.lnk）拖到本窗口，即可把本工具内置的 PCL 覆盖到现有程序；原文件会先完整备份，之后可在本窗口一键还原。\r\n不会修改 PCL 的配置、日志或 .minecraft 存档。若 PCL 位于受保护目录，请以管理员身份运行；管理员模式下 Windows 可能禁止拖放，请使用下面的“选择”按钮。",
                 Location = new Point(20, 58),
-                Size = new Size(840, 52),
+                Size = new Size(840, 68),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             _labPayload = new Label
             {
-                Location = new Point(20, 116),
+                Location = new Point(20, 132),
                 Size = new Size(840, 24),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             _labTarget = new Label
             {
                 Text = "目标：尚未选择",
-                Location = new Point(20, 145),
+                Location = new Point(20, 161),
                 Size = new Size(840, 42),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
@@ -79,40 +82,40 @@ namespace PCLPatcher
             _btnChoose = new Button
             {
                 Text = "选择 PCL 快捷方式…",
-                Location = new Point(20, 196),
+                Location = new Point(20, 212),
                 Size = new Size(170, 32)
             };
             _btnRestore = new Button
             {
                 Text = "还原上次升级",
-                Location = new Point(200, 196),
+                Location = new Point(200, 212),
                 Size = new Size(140, 32)
             };
             _btnOpenBackups = new Button
             {
                 Text = "打开备份目录",
-                Location = new Point(350, 196),
+                Location = new Point(350, 212),
                 Size = new Size(140, 32)
             };
 
             _labStatus = new Label
             {
                 Text = "请将 PCL 快捷方式拖入窗口。",
-                Location = new Point(20, 242),
+                Location = new Point(20, 258),
                 Size = new Size(840, 24),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             _progress = new ProgressBar
             {
-                Location = new Point(20, 270),
+                Location = new Point(20, 286),
                 Size = new Size(840, 18),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Visible = false
             };
             _txtLog = new TextBox
             {
-                Location = new Point(20, 300),
-                Size = new Size(840, 320),
+                Location = new Point(20, 316),
+                Size = new Size(840, 304),
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                 Multiline = true,
                 ReadOnly = true,
@@ -139,6 +142,7 @@ namespace PCLPatcher
 
             WireDrop(this);
             RefreshPayloadLabel();
+            TryLoadLastTarget();
             RefreshRestoreButton();
         }
 
@@ -197,12 +201,14 @@ namespace PCLPatcher
                 {
                     _labStatus.Text = "目标已经是当前内置版本，无需覆盖。";
                     AppendLog("升级跳过：目标与内置版本一致。");
+                    SaveLastTarget(target);
                 }
                 else
                 {
                     TargetInfo current = TargetInfo.Inspect(target.ExePath);
                     _target = current;
                     UpdateTargetLabel(current);
+                    SaveLastTarget(current);
                     _labStatus.Text = "升级完成，原文件已备份，可随时还原。";
                     AppendLog("升级完成。目标路径：" + target.ExePath);
                     AppendLog("备份事务目录：" + result.TransactionDirectory);
@@ -228,23 +234,26 @@ namespace PCLPatcher
         private async Task RestoreLatestAsync()
         {
             if (_busy) return;
-            string preferred = _target == null ? null : _target.Directory;
-            PatchManifest candidate = _service.FindBackups(preferred)
-                .Where(m => m.State == "applied")
-                .OrderByDescending(m => m.CreatedUtc, StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault();
-            if (candidate == null)
+            if (_target == null)
             {
-                candidate = _service.FindBackups(null)
-                    .Where(m => m.State == "applied")
-                    .OrderByDescending(m => m.CreatedUtc, StringComparer.OrdinalIgnoreCase)
-                    .FirstOrDefault();
-            }
-            if (candidate == null)
-            {
-                MessageBox.Show(this, "没有找到可还原的升级备份。", "PCL 改装工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "请先拖入该 PCL 的快捷方式，让工具确认目标后再还原。", "PCL 改装工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
+            if (_service.Payload == null)
+            {
+                MessageBox.Show(this, "当前程序未内置 PCL 文件，无法校验并安全还原。", "PCL 改装工具", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            List<PatchManifest> candidates = _service.GetRollbackCandidates(_target);
+            if (candidates.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "没有找到可安全还原的已应用备份。\r\n\r\n还原要求：目标仍是当前内置 PCL，且存在匹配的备份。" +
+                    "\r\n如果上次升级以管理员身份完成，请以管理员身份运行本工具后再还原。",
+                    "PCL 改装工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            PatchManifest candidate = candidates[0];
             DialogResult answer = MessageBox.Show(this,
                 "将把以下 PCL 还原为升级前的文件：\r\n\r\n" + candidate.TargetPath +
                 "\r\n备份时间：" + candidate.CreatedUtc +
@@ -256,18 +265,18 @@ namespace PCLPatcher
             SetBusy(true, "正在还原…");
             try
             {
-                string targetDirectory = candidate.TargetDirectory;
-                PatchResult result = await Task.Run(() => _service.RollbackLatest(targetDirectory, AppendLog));
+                TargetInfo target = _target;
+                PatchResult result = await Task.Run(() => _service.Rollback(target, candidate, AppendLog));
                 AppendLog("还原完成，备份事务：" + result.TransactionDirectory);
-                if (_target != null && string.Equals(_target.Directory, targetDirectory, StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    try
+                    if (File.Exists(target.ExePath))
                     {
-                        _target = TargetInfo.Inspect(_target.ExePath);
+                        _target = TargetInfo.Inspect(target.ExePath);
                         UpdateTargetLabel(_target);
                     }
-                    catch { }
                 }
+                catch { }
                 if (_service.Payload != null) RefreshPayloadLabel();
                 _labStatus.Text = "已还原到升级前的 PCL 文件。";
                 MessageBox.Show(this, "已还原升级前的 PCL 文件。", "还原完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -331,12 +340,45 @@ namespace PCLPatcher
                               (_service.Payload == null ? "" : "    内置版本：" + _service.Payload.Version);
         }
 
+        private void TryLoadLastTarget()
+        {
+            if (_service.Payload == null || !File.Exists(_lastTargetFile)) return;
+            try
+            {
+                string path = File.ReadAllText(_lastTargetFile, Encoding.UTF8).Trim();
+                if (string.IsNullOrEmpty(path)) return;
+                TargetInfo target = TargetResolver.Resolve(path, message => { });
+                if (!string.Equals(target.Sha256, _service.Payload.Sha256, StringComparison.OrdinalIgnoreCase)) return;
+                _target = target;
+                UpdateTargetLabel(target);
+                _labStatus.Text = "已记住上次改装目标；可直接还原上次升级，或再次拖入快捷方式覆盖。";
+            }
+            catch
+            {
+                _target = null;
+            }
+        }
+
+        private void SaveLastTarget(TargetInfo target)
+        {
+            if (target == null) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_lastTargetFile));
+                File.WriteAllText(_lastTargetFile, target.ExePath, new UTF8Encoding(false));
+            }
+            catch
+            {
+                // 仅用于下次启动时启用“还原上次升级”，失败不阻断升级。
+            }
+        }
+
         private void RefreshRestoreButton()
         {
             if (_busy) return;
             try
             {
-                _btnRestore.Enabled = _service.FindBackups(null).Any(m => m.State == "applied");
+                _btnRestore.Enabled = _service.CanRollback(_target);
             }
             catch
             {

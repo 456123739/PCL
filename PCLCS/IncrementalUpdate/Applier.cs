@@ -89,6 +89,8 @@ public static class UpdateApplier {
             AppliedManifest manifest = BuildManifest(plan, root, operations);
             byte[] manifestBytes = SerializeManifest(manifest);
             WriteAtomic(journal.ManifestTemp, manifestBytes);
+            // 在进入不可回滚的提交阶段前最后响应一次取消；一旦提交开始，取消请求不能再把状态改成已取消。
+            cancellation.ThrowIfCancellationRequested();
             // 从这里开始属于“已安装”：一旦日志的 installed 阶段落盘，崩溃恢复只能向前完成。
             // 在写入该阶段之前就把 committed 置位，避免 installed 已落盘却进入回滚的中间态。
             committed = true;

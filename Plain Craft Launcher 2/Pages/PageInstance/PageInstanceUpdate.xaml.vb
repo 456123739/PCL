@@ -24,11 +24,14 @@ Public Class PageInstanceUpdate
     Private _runLog As UpdateRunLog
     Private _updateLogFilePath As String
     Private _uiLogLines As New List(Of String)
+    Private _pendingLogLines As New List(Of String)
+    Private _logFlushPending As Boolean
     Private _applyLoader As LoaderBase
     Private _applyProgressTimer As DispatcherTimer
     Private _applyStartedAt As DateTime
     Private _applyLastPercent As Integer
     Private _applyLastPhase As String
+    Private _cancelRequested As Boolean
 
     Private Class PlanBuildInput
         Public Session As UpdateSession
@@ -53,15 +56,23 @@ Public Class PageInstanceUpdate
 
     Private Sub BeginRunLog(Request As UpdateRequest)
         EndRunLog()
+        FlushPendingRunLogLines()
         _uiLogLines.Clear()
         TextUpdateLog.Text = ""
-        _runLog = New UpdateRunLog(If(Request?.Instance?.Name, ""))
+        _runLog = New UpdateRunLog()
         _updateLogFilePath = _runLog.FilePath
         AddHandler _runLog.LineWritten, AddressOf RunLogLineWritten
         CardUpdateLog.Visibility = Visibility.Visible
-        LabUpdateLogPath.Text = "日志文件：" & _updateLogFilePath
+        If _runLog.FileAvailable Then
+            LabUpdateLogPath.Text = "日志文件：" & _updateLogFilePath
+            BtnOpenUpdateLog.IsEnabled = True
+        Else
+            LabUpdateLogPath.Text = "日志文件不可用：" & If(_runLog.FileError, "未知错误")
+            BtnOpenUpdateLog.IsEnabled = False
+        End If
         BtnCopyUpdateLog.IsEnabled = True
-        BtnOpenUpdateLog.IsEnabled = True
+        _runLog.Write("====== 整合包更新日志 ======")
+        _runLog.Write("实例：" & If(Request?.Instance?.Name, ""))
         _runLog.Write("PCL 版本：" & VersionDisplay & " (" & VersionCode & ")")
         If Request IsNot Nothing Then
             _runLog.Write("目标实例：" & If(Request.Instance?.Name, ""))
@@ -86,6 +97,7 @@ Public Class PageInstanceUpdate
 
     Private Sub EndRunLog()
         If _runLog Is Nothing Then Return
+        FlushPendingRunLogLines()
         RemoveHandler _runLog.LineWritten, AddressOf RunLogLineWritten
         _runLog.Dispose()
         _runLog = Nothing
@@ -96,15 +108,29 @@ Public Class PageInstanceUpdate
     End Sub
 
     Private Sub RunLogLineWritten(Line As String)
-        RunInUi(Sub() AppendRunLogLine(Line))
+        RunInUi(Sub()
+                    _pendingLogLines.Add(Line)
+                    If _logFlushPending Then Return
+                    _logFlushPending = True
+                    Dispatcher.BeginInvoke(New Action(Sub() FlushPendingRunLogLines()))
+                End Sub)
     End Sub
 
-    Private Sub AppendRunLogLine(Line As String)
-        _uiLogLines.Add(Line)
-        TextUpdateLog.AppendText(Line & vbCrLf)
+    Private Sub FlushPendingRunLogLines()
+        _logFlushPending = False
+        If _pendingLogLines.Count = 0 Then Return
+        Dim NewLines = _pendingLogLines.ToArray()
+        _pendingLogLines.Clear()
+        _uiLogLines.AddRange(NewLines)
+        Dim Rebuilt = False
         If _uiLogLines.Count > 1500 Then
-            _uiLogLines.RemoveRange(0, 500)
+            _uiLogLines.RemoveRange(0, _uiLogLines.Count - 1000)
+            Rebuilt = True
+        End If
+        If Rebuilt Then
             TextUpdateLog.Text = String.Join(vbCrLf, _uiLogLines) & vbCrLf
+        Else
+            TextUpdateLog.AppendText(String.Join(vbCrLf, NewLines) & vbCrLf)
         End If
         TextUpdateLog.ScrollToEnd()
     End Sub
@@ -116,7 +142,11 @@ Public Class PageInstanceUpdate
     End Sub
 
     Private Sub ApplyProgressTick(sender As Object, e As EventArgs)
-        If _applyLoader Is Nothing OrElse _applyLoader.State <> LoadState.Loading Then
+        If _applyLoader Is Nothing Then
+            If _applyProgressTimer IsNot Nothing Then _applyProgressTimer.Stop()
+            Return
+        End If
+        If _applyLoader.State = LoadState.Finished OrElse _applyLoader.State = LoadState.Failed OrElse _applyLoader.State = LoadState.Canceled Then
             If _applyProgressTimer IsNot Nothing Then _applyProgressTimer.Stop()
             Return
         End If
@@ -128,6 +158,11 @@ Public Class PageInstanceUpdate
             If Stage IsNot Nothing Then CurrentPhase = Stage.Name
         End If
         Dim Percent = CInt(Math.Round(Progress * 100))
+        BarApplying.Value = Percent
+        If _cancelRequested Then
+            LabApplyingStatus.Text = $"正在取消并等待回滚完成… · {Percent}%"
+            Return
+        End If
         LabApplyingStatus.Text = $"{CurrentPhase} · {Percent}% · 已用时 {(Date.Now - _applyStartedAt).ToString("mm\:ss")}"
         If CurrentPhase <> _applyLastPhase Then
             _applyLastPhase = CurrentPhase
@@ -161,6 +196,8 @@ Public Class PageInstanceUpdate
         _applyStartedAt = Date.Now
         _applyLastPercent = -1
         _applyLastPhase = ""
+        _cancelRequested = False
+        BarApplying.Value = 0
         CardApplyStatus.Visibility = Visibility.Visible
         LoadApplying.State = Loader
         LabApplyingStatus.Text = "正在准备更新…"
@@ -168,6 +205,9 @@ Public Class PageInstanceUpdate
         BtnSelectFile.IsEnabled = False
         BtnOnline.IsEnabled = False
         BtnClearSelection.IsEnabled = False
+        PanPolicies.IsEnabled = False
+        PanInitialDelete.IsEnabled = False
+        PanMapExtract.IsEnabled = False
         BtnApply.IsEnabled = False
         BtnRefreshPlan.IsEnabled = False
         BtnCancel.IsEnabled = False
@@ -178,6 +218,7 @@ Public Class PageInstanceUpdate
     Private Sub StopApplyProgress()
         If _applyProgressTimer IsNot Nothing Then _applyProgressTimer.Stop()
         _applyLoader = Nothing
+        _cancelRequested = False
         CardApplyStatus.Visibility = Visibility.Collapsed
     End Sub
 
@@ -188,6 +229,9 @@ Public Class PageInstanceUpdate
         BtnSelectFile.IsEnabled = _session IsNot Nothing AndAlso Not _session.KeepAlive AndAlso PageInstanceLeft.Instance IsNot Nothing
         BtnOnline.IsEnabled = _session IsNot Nothing AndAlso Not _session.KeepAlive AndAlso PageInstanceLeft.Instance IsNot Nothing
         BtnClearSelection.IsEnabled = True
+        PanPolicies.IsEnabled = True
+        PanInitialDelete.IsEnabled = True
+        PanMapExtract.IsEnabled = True
         BtnApply.IsEnabled = _session IsNot Nothing AndAlso _session.Plan IsNot Nothing AndAlso _session.Plan.CanApply AndAlso
                              (_session.Plan.AddCount + _session.Plan.ModifyCount + _session.Plan.DeleteCount) > 0 AndAlso
                              Not _session.KeepAlive
@@ -195,6 +239,8 @@ Public Class PageInstanceUpdate
 
     Private Sub BtnCancelApplying_Click(sender As Object, e As EventArgs) Handles BtnCancelApplying.Click
         If _applyLoader Is Nothing OrElse _applyLoader.State <> LoadState.Loading Then Return
+        If _cancelRequested Then Return
+        _cancelRequested = True
         WriteRunLog("用户请求取消更新，正在等待当前文件操作与回滚安全结束…", LogLevel.Warn)
         LabApplyingStatus.Text = "正在取消并等待回滚完成…"
         BtnCancelApplying.IsEnabled = False
@@ -207,7 +253,6 @@ Public Class PageInstanceUpdate
             Return
         End If
         ClipboardSet(TextUpdateLog.Text)
-        Hint("已复制当前显示的更新日志。", HintType.Green)
     End Sub
 
     Private Sub BtnOpenUpdateLog_Click(sender As Object, e As EventArgs) Handles BtnOpenUpdateLog.Click
@@ -225,7 +270,11 @@ Public Class PageInstanceUpdate
         WriteRunLog("暂存目录：" & Plan.StageDirectory)
         If Plan.Package IsNot Nothing Then
             WriteRunLog($"更新包：{Plan.Package.DisplayName} {Plan.Package.Version}，来源 {(If(String.IsNullOrEmpty(Plan.Package.SourcePlatform), "本地", Plan.Package.SourcePlatform))}")
-            WriteRunLog($"签名：{If(Plan.Package.Signed.HasValue, If(Plan.Package.Signed.Value, "有效", "无效/未签名"), "未知")}；Range 读取：{Plan.Package.UsedRangeReads}；整包哈希已校验：{Plan.Package.PackageHashVerified}")
+            WriteRunLog($"包信息：格式 {Plan.Package.FormatVersion}，游戏 {Plan.Package.GameVersion}，加载器 {Plan.Package.Loader}，标识 {Plan.Package.Identifier}，平台 {Plan.Package.SourcePlatform}，项目 {Plan.Package.SourceProjectId}，版本 {Plan.Package.SourceVersionId}")
+            WriteRunLog($"包哈希：SHA256={If(Plan.Package.PackageSha256, "")}，SHA1={If(Plan.Package.PackageSha1, "")}，大小 {Plan.Package.PackageSize}")
+            WriteRunLog($"期望整包哈希：{Plan.Package.ExpectedPackageHashAlgorithm} {If(Plan.Package.ExpectedPackageHash, "")}，已校验 {Plan.Package.PackageHashVerified}，Range 读取 {Plan.Package.UsedRangeReads}")
+            Dim SignedText = If(Not Plan.Package.Signed.HasValue, "未知", If(Plan.Package.Signed.Value, "带有签名（应用前校验）", "未签名"))
+            WriteRunLog("签名状态：" & SignedText & If(String.IsNullOrEmpty(Plan.Package.SignatureReason), "", "；" & Plan.Package.SignatureReason))
         End If
         For Each Warning In Plan.Warnings
             WriteRunLog("警告：" & Warning, LogLevel.Warn)
@@ -233,13 +282,20 @@ Public Class PageInstanceUpdate
         For Each ErrorText In Plan.Errors
             WriteRunLog("错误：" & ErrorText, LogLevel.Error)
         Next
+        Dim Listed As Integer = 0
+        Dim ChangedTotal As Integer = Plan.Entries.Count(Function(Item) Item.Change <> UpdateChange.Unchanged)
         For Each Entry In Plan.Entries
             If Entry.Change = UpdateChange.Unchanged Then Continue For
+            If Listed >= 5000 Then Exit For
             Dim Detail = $"{Entry.Change} {Entry.RelativePath} | 策略 {UpdatePlanner.GetStrategyLabel(Entry.Strategy)} | 分组 {Entry.PolicyGroup} | 大小 {Entry.ExpectedSize}"
             If Entry.NeedsSource Then Detail &= " | 需要下载/读取"
+            If Not String.IsNullOrEmpty(Entry.ExpectedHash) Then Detail &= $" | 预期 {Entry.ExpectedAlgorithm}:{Entry.ExpectedHash}"
             If Not String.IsNullOrEmpty(Entry.Reason) Then Detail &= " | " & Entry.Reason
-            WriteRunLog(Detail)
+            ' 文件级明细写入完整日志和 UI，但不逐行灌入 PCL 主日志。
+            _runLog.Write(Detail, LogLevel.Info, Nothing, False)
+            Listed += 1
         Next
+        If ChangedTotal > Listed Then WriteRunLog($"其余 {ChangedTotal - Listed} 项变更未逐项列出；请查看计划诊断或完整日志。", LogLevel.Warn)
     End Sub
 
     Private Sub PageInstanceUpdate_Loaded(sender As Object, e As RoutedEventArgs) Handles Me.Loaded
@@ -262,7 +318,7 @@ Public Class PageInstanceUpdate
                 If _applyLoader IsNot Nothing Then
                     CardApplyStatus.Visibility = Visibility.Visible
                     LoadApplying.State = _applyLoader
-                    BtnCancelApplying.IsEnabled = _applyLoader.State = LoadState.Loading
+                    BtnCancelApplying.IsEnabled = _applyLoader.State = LoadState.Loading AndAlso Not _cancelRequested
                     If _applyLoader.State = LoadState.Loading Then
                         EnsureApplyProgressTimer()
                         _applyProgressTimer.Start()
@@ -280,6 +336,7 @@ Public Class PageInstanceUpdate
 
     ''' <summary>取回模块里预置的请求并开始分析。</summary>
     Public Sub ActivatePending()
+        If _session IsNot Nothing AndAlso _session.KeepAlive Then Return
         Dim Pending = ModPackUpdate.TakePending()
         If Pending Is Nothing Then Return
         If PageInstanceLeft.Instance Is Nothing OrElse
@@ -328,6 +385,8 @@ Public Class PageInstanceUpdate
     End Sub
 
     Private Sub SyncCurrentInstance()
+        '更新正在后台写入时，不能用切换版本清空当前任务和日志；等任务结束后再同步。
+        If _session IsNot Nothing AndAlso _session.KeepAlive Then Return
         If PageInstanceLeft.Instance Is Nothing Then
             If _session IsNot Nothing OrElse _request IsNot Nothing Then ClearSelection(False, False)
             Return
@@ -341,6 +400,7 @@ Public Class PageInstanceUpdate
 
     Private Sub StartAnalysis(Request As UpdateRequest)
         If Request Is Nothing Then Return
+        If _session IsNot Nothing AndAlso _session.KeepAlive Then Return
         If String.IsNullOrEmpty(_successPath) OrElse PathUtils.IsSame(_successPath, Request.Instance.PathVersion) Then
             _successMessage = ""
             _successPath = Nothing
@@ -536,6 +596,10 @@ Public Class PageInstanceUpdate
     End Sub
 
     Private Sub ClearSelection(Optional ShowHint As Boolean = True, Optional ClearPendingRequest As Boolean = True)
+        If _session IsNot Nothing AndAlso _session.KeepAlive Then
+            Hint("更新正在后台应用，完成后会自动刷新当前版本。", HintType.Blue)
+            Return
+        End If
         If ClearPendingRequest Then ModPackUpdate.ClearPending()
         _request = Nothing
         If String.IsNullOrEmpty(_successPath) OrElse PageInstanceLeft.Instance Is Nothing OrElse
@@ -624,8 +688,8 @@ Public Class PageInstanceUpdate
         PanPlan.Visibility = Visibility.Visible
         HintStatus.Visibility = Visibility.Collapsed
         BtnClearSelection.Visibility = Visibility.Visible
-        BtnSelectFile.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
-        BtnOnline.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
+        BtnSelectFile.IsEnabled = Not Session.KeepAlive AndAlso PageInstanceLeft.Instance IsNot Nothing
+        BtnOnline.IsEnabled = Not Session.KeepAlive AndAlso PageInstanceLeft.Instance IsNot Nothing
         LabInstance.Text = If(PageInstanceLeft.Instance Is Nothing, "当前版本：" & Instance.Name, "当前版本：" & PageInstanceLeft.Instance.Name)
         LabInstance.ToolTip = LabInstance.Text
 
@@ -765,6 +829,9 @@ Public Class PageInstanceUpdate
         BtnRefreshPlan.IsEnabled = Not Session.KeepAlive
         BtnCancel.IsEnabled = Not Session.KeepAlive
         BtnClearSelection.IsEnabled = Not Session.KeepAlive
+        PanPolicies.IsEnabled = Not Session.KeepAlive
+        PanInitialDelete.IsEnabled = Not Session.KeepAlive
+        PanMapExtract.IsEnabled = Not Session.KeepAlive
         If Session.KeepAlive Then
             LabPlanStatus.Text = "更新正在后台应用，完成后会自动刷新当前版本。"
         ElseIf Rebuilding Then
@@ -835,7 +902,7 @@ Public Class PageInstanceUpdate
             Dim GroupKey = Group.Key
             AddHandler CurrentCheck.Change,
             Sub(Sender As Object, ByUser As Boolean)
-                If _updatingPolicyUi OrElse Not ByUser OrElse _session Is Nothing Then Return
+                If _updatingPolicyUi OrElse Not ByUser OrElse _session Is Nothing OrElse _session.KeepAlive Then Return
                 Dim CurrentGroup As PolicyGroup = Nothing
                 If Not _session.Policies.Groups.TryGetValue(GroupKey, CurrentGroup) Then Return
                 CurrentGroup.Enabled = CurrentCheck.Checked
@@ -845,7 +912,7 @@ Public Class PageInstanceUpdate
             Dim PolicyDirty As Boolean = False
             AddHandler CurrentCombo.SelectionChanged,
             Sub(Sender As Object, E As SelectionChangedEventArgs)
-                If _updatingPolicyUi OrElse _session Is Nothing Then Return
+                If _updatingPolicyUi OrElse _session Is Nothing OrElse _session.KeepAlive Then Return
                 Dim Item = TryCast(CurrentCombo.SelectedItem, MyComboBoxItem)
                 If Item Is Nothing Then Return
                 Dim SelectedStrategy As UpdateStrategy
@@ -923,14 +990,14 @@ Public Class PageInstanceUpdate
     End Sub
 
     Private Sub InitialDeleteChanged(Sender As Object, ByUser As Boolean)
-        If _updatingPolicyUi OrElse Not ByUser OrElse _session Is Nothing Then Return
+        If _updatingPolicyUi OrElse Not ByUser OrElse _session Is Nothing OrElse _session.KeepAlive Then Return
         _session.Policies.AllowInitialDelete = CheckInitialDelete.Checked
         MarkPolicyChanged()
         StartPolicyRebuild()
     End Sub
 
     Private Sub MapExtractChanged(Sender As Object, ByUser As Boolean)
-        If _updatingPolicyUi OrElse Not ByUser OrElse _session Is Nothing Then Return
+        If _updatingPolicyUi OrElse Not ByUser OrElse _session Is Nothing OrElse _session.KeepAlive Then Return
         _session.Policies.MapExtract = CheckMapExtract.Checked
         MarkPolicyChanged()
         StartPolicyRebuild()
@@ -1189,7 +1256,7 @@ Public Class PageInstanceUpdate
         Message.AppendLine("应用前会再次校验签名、哈希与下载内容；写入前会备份，失败会自动回滚。")
         If MyMsgBox(Message.ToString(), "确认应用更新", "更新", "取消", IsWarn:=True) = 2 Then Return
         WriteRunLog("用户已确认应用更新。")
-        LogPlanToRun("本次应用计划", Plan)
+        WriteRunLog($"开始执行已确认的计划：新增 {Plan.AddCount}，覆盖 {Plan.ModifyCount}，删除 {Plan.DeleteCount}，跳过 {Plan.SkipCount}。")
 
         Dim Loaders As New List(Of LoaderBase)
         Loaders.Add(New LoaderTask(Of Integer, Integer)("检查游戏占用",

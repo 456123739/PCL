@@ -10,33 +10,62 @@ Public Class UpdateRunLog
 
     Public ReadOnly RunId As String
     Public ReadOnly FilePath As String
+    Public Property FileAvailable As Boolean
+    Public Property FileError As String
     Public Event LineWritten(Line As String)
 
     Private ReadOnly _gate As New Object()
-    Private ReadOnly _writer As StreamWriter
+    Private _writer As StreamWriter
     Private _disposed As Boolean
 
-    Public Sub New(InstanceName As String)
+    Public Sub New()
         RunId = Date.Now.ToString("yyyyMMdd-HHmmss-fff")
-        Dim Folder = Paths.BaseThenName & "UpdateLogs\"
-        DirectoryUtils.Create(Folder)
-        FilePath = Folder & "Update-" & RunId & ".log"
-        _writer = New StreamWriter(FilePath, False, New UTF8Encoding(False)) With {.AutoFlush = True}
-        Write("====== 整合包更新日志 ======")
-        Write("实例：" & If(InstanceName, ""))
+        FilePath = ""
+        Try
+            Dim Folder = Paths.BaseThenName & "UpdateLogs\"
+            DirectoryUtils.Create(Folder)
+            FilePath = Folder & "Update-" & RunId & ".log"
+            _writer = New StreamWriter(FilePath, False, New UTF8Encoding(False)) With {.AutoFlush = True}
+            FileAvailable = True
+        Catch ex As Exception
+            ' 磁盘/权限问题不能中断更新主流程；UI 仍可通过事件显示日志。
+            FileAvailable = False
+            FileError = ex.Message
+            _writer = Nothing
+        End Try
     End Sub
 
-    Public Sub Write(Message As String, Optional Level As LogLevel = LogLevel.Info, Optional Ex As Exception = Nothing)
+    Public Sub Write(Message As String, Optional Level As LogLevel = LogLevel.Info, Optional Ex As Exception = Nothing, Optional MirrorToPcl As Boolean = True)
         Dim Raw = If(Ex Is Nothing, If(Message, ""), If(String.IsNullOrEmpty(Message), Ex.GetDisplay(True), Message & "：" & Ex.GetDisplay(True)))
-        Dim Text = Sanitize(Raw)
+        Dim Text As String
+        Try
+            Text = Sanitize(Raw)
+        Catch
+            Text = Raw
+        End Try
         Dim Line = $"[{Date.Now:HH:mm:ss.fff}] [{Level}] {Text}"
         SyncLock _gate
-            If _disposed Then Return
-            _writer.WriteLine(Line)
+            If Not _disposed AndAlso _writer IsNot Nothing Then
+                Try
+                    _writer.WriteLine(Line)
+                Catch ex As Exception
+                    _writer = Nothing
+                    FileAvailable = False
+                    FileError = ex.Message
+                End Try
+            End If
         End SyncLock
-        ' PCL 主日志保留摘要，方便在日志页和反馈中查看；显式关闭默认弹窗行为。
-        Logger.Log("[Update:" & RunId & "] " & Text, Level, LogBehavior.None)
-        RaiseEvent LineWritten(Line)
+        If MirrorToPcl Then
+            Try
+                ' PCL 主日志保留阶段/错误等摘要，逐文件明细不写入 Log1，避免刷爆主动日志。
+                Logger.Log("[Update:" & RunId & "] " & Text, Level, LogBehavior.None)
+            Catch
+            End Try
+        End If
+        Try
+            RaiseEvent LineWritten(Line)
+        Catch
+        End Try
     End Sub
 
     Private Shared Function Sanitize(Text As String) As String
@@ -52,6 +81,8 @@ Public Class UpdateRunLog
                         Return "[url]"
                     End Try
                 End Function)
+            Text = Regex.Replace(Text, "(?i)(Authorization\s*:\s*)(Bearer|Basic)\s+[^\s]+", "$1$2 [redacted]")
+            Text = Regex.Replace(Text, "(?i)\b(x-api-key|api[_-]?key|access[_-]?token|client[_-]?token|refresh[_-]?token)\s*[:=]\s*[^\s,;]+", "$1=[redacted]")
         Catch
         End Try
         Return Text
@@ -61,7 +92,13 @@ Public Class UpdateRunLog
         SyncLock _gate
             If _disposed Then Return
             _disposed = True
-            _writer.Dispose()
+            If _writer IsNot Nothing Then
+                Try
+                    _writer.Dispose()
+                Catch
+                End Try
+                _writer = Nothing
+            End If
         End SyncLock
     End Sub
 

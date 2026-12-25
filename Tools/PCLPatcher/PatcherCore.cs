@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -49,15 +51,13 @@ namespace PCLPatcher
             }
             string product = info.ProductName ?? "";
             string description = info.FileDescription ?? "";
-            string fileName = Path.GetFileNameWithoutExtension(fullPath);
+            if ((File.GetAttributes(fullPath) & FileAttributes.ReparsePoint) != 0)
+                throw new PatcherException("目标 PCL 是符号链接/重解析点，拒绝覆盖：" + fullPath);
             bool productMatch = product.IndexOf("Plain Craft Launcher", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                 description.IndexOf("Plain Craft Launcher", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                 product.Equals("PCL", StringComparison.OrdinalIgnoreCase) ||
                                 product.StartsWith("PCL ", StringComparison.OrdinalIgnoreCase);
-            bool nameMatch = fileName.IndexOf("Plain Craft Launcher", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                             fileName.Equals("PCL", StringComparison.OrdinalIgnoreCase) ||
-                             fileName.Equals("PCL2", StringComparison.OrdinalIgnoreCase);
-            if (!productMatch && !nameMatch)
+            if (!productMatch)
                 throw new PatcherException("这不是可识别的 PCL 程序：\r\n" + fullPath + "\r\n请拖入 PCL 快捷方式（.lnk）或 Plain Craft Launcher 2.exe。");
             return new TargetInfo
             {
@@ -237,7 +237,7 @@ namespace PCLPatcher
             if (Directory.Exists(path))
             {
                 string direct = Path.Combine(path, "Plain Craft Launcher 2.exe");
-                if (File.Exists(direct)) path = direct;
+                if (File.Exists(direct) && IsPclExecutable(direct)) path = direct;
                 else
                 {
                     List<string> matches = Directory.GetFiles(path, "*.exe", SearchOption.TopDirectoryOnly)
@@ -385,15 +385,38 @@ namespace PCLPatcher
         private static void Validate(PatchManifest manifest)
         {
             if (manifest.Schema != "1") throw new PatcherException("不支持的备份清单格式：" + manifest.Schema);
+            if (string.IsNullOrWhiteSpace(manifest.TransactionId) ||
+                !string.Equals(Path.GetFileName(manifest.DirectoryPath.TrimEnd(Path.DirectorySeparatorChar)), manifest.TransactionId, StringComparison.OrdinalIgnoreCase))
+                throw new PatcherException("备份清单的事务标识无效。");
+            if (manifest.State != "ready" && manifest.State != "applying" && manifest.State != "applied" &&
+                manifest.State != "rolled_back" && manifest.State != "rollback_failed" && manifest.State != "aborted")
+                throw new PatcherException("备份清单的状态无效：" + manifest.State);
+            DateTime created;
+            if (string.IsNullOrWhiteSpace(manifest.CreatedUtc) || !DateTime.TryParse(manifest.CreatedUtc, out created))
+                throw new PatcherException("备份清单的创建时间无效。");
+            if (!IsSha256(manifest.PreSha256) || !IsSha256(manifest.PostSha256) || !IsSha256(manifest.PayloadSha256))
+                throw new PatcherException("备份清单的哈希字段无效。");
             if (string.IsNullOrEmpty(manifest.TargetDirectory) || !Path.IsPathRooted(manifest.TargetDirectory) ||
                 !Directory.Exists(manifest.TargetDirectory))
                 throw new PatcherException("备份清单中的目标目录无效。");
             if (string.IsNullOrEmpty(manifest.TargetFileName) || Path.GetFileName(manifest.TargetFileName) != manifest.TargetFileName ||
-                manifest.TargetFileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                manifest.TargetFileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                manifest.TargetFileName == "." || manifest.TargetFileName == "..")
                 throw new PatcherException("备份清单中的目标文件名无效。");
             if (string.IsNullOrEmpty(manifest.BackupFile) || Path.IsPathRooted(manifest.BackupFile) ||
                 manifest.BackupFile.Contains(".."))
                 throw new PatcherException("备份清单中的备份文件路径无效。");
+            string backupFullPath = Path.GetFullPath(Path.Combine(manifest.DirectoryPath, manifest.BackupFile));
+            string directoryFullPath = Path.GetFullPath(manifest.DirectoryPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!backupFullPath.StartsWith(directoryFullPath, StringComparison.OrdinalIgnoreCase))
+                throw new PatcherException("备份清单中的备份文件路径越界。");
+            if (manifest.PreSize < 0 || manifest.PostSize < 0)
+                throw new PatcherException("备份清单中的文件大小无效。");
+        }
+
+        private static bool IsSha256(string value)
+        {
+            return !string.IsNullOrEmpty(value) && Regex.IsMatch(value, "^[0-9a-fA-F]{64}$");
         }
 
         private static string Get(Dictionary<string, string> values, string key)
@@ -427,6 +450,7 @@ namespace PCLPatcher
     {
         private readonly PayloadInfo _payload;
         private readonly string _backupRoot;
+        private readonly bool _customBackupRoot;
 
         public PayloadInfo Payload { get { return _payload; } }
         public string BackupRoot { get { return _backupRoot; } }
@@ -434,9 +458,61 @@ namespace PCLPatcher
         public PatchService(PayloadInfo payload, string backupRoot = null)
         {
             _payload = payload;
-            _backupRoot = string.IsNullOrEmpty(backupRoot)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCLPatcher", "Backups")
-                : backupRoot;
+            _customBackupRoot = !string.IsNullOrEmpty(backupRoot);
+            if (_customBackupRoot)
+            {
+                _backupRoot = backupRoot;
+            }
+            else if (IsElevatedProcess())
+            {
+                // 管理员模式不能信任普通用户可写的 %LOCALAPPDATA% 备份清单；
+                // 放到 ProgramData，并只允许 Administrators/SYSTEM 写入。
+                _backupRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PCLPatcher", "Backups");
+            }
+            else
+            {
+                _backupRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCLPatcher", "Backups");
+            }
+        }
+
+        private static bool IsElevatedProcess()
+        {
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void EnsureBackupRoot()
+        {
+            System.IO.Directory.CreateDirectory(_backupRoot);
+            if (!IsElevatedProcess() || _customBackupRoot) return;
+            try
+            {
+                DirectoryInfo directory = new DirectoryInfo(_backupRoot);
+                DirectorySecurity security = directory.GetAccessControl();
+                security.SetAccessRuleProtection(true, false);
+                SecurityIdentifier admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                security.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+                security.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+                directory.SetAccessControl(security);
+            }
+            catch (Exception ex)
+            {
+                // 管理员模式不能让普通用户可写的目录承载还原来源。
+                if (IsElevatedProcess() && !_customBackupRoot)
+                    throw new PatcherException("无法保护管理员备份目录，已停止覆盖：" + _backupRoot + "（" + ex.Message + "）", ex);
+            }
         }
 
         public PatchResult Apply(TargetInfo target, Action<string> log)
@@ -457,6 +533,7 @@ namespace PCLPatcher
                 throw new PatcherException("目标 PCL 版本（" + target.Version + "）高于本工具内置版本（" + _payload.Version + "），已拒绝降级覆盖。");
 
             EnsureCanReplace(target.ExePath);
+            EnsureBackupRoot();
             string transactionId = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "_" + Guid.NewGuid().ToString("N").Substring(0, 8);
             string transactionDir = Path.Combine(_backupRoot, transactionId);
             string backupDir = Path.Combine(transactionDir, "files");
@@ -492,6 +569,7 @@ namespace PCLPatcher
             manifest.State = "applying";
             manifest.Save();
             string tempPath = Path.Combine(target.Directory, ".pclpatcher-" + Guid.NewGuid().ToString("N") + ".tmp");
+            bool replaced = false;
             try
             {
                 if (!string.Equals(HashUtil.Sha256File(target.ExePath), target.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -506,6 +584,7 @@ namespace PCLPatcher
                     throw new PatcherException("写入的临时文件 SHA256 与内置 payload 不一致。");
                 File.Replace(tempPath, target.ExePath, null, true);
                 tempPath = null;
+                replaced = true;
                 string afterHash = HashUtil.Sha256File(target.ExePath);
                 if (!string.Equals(afterHash, _payload.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new PatcherException("覆盖后目标文件 SHA256 校验失败。");
@@ -523,11 +602,19 @@ namespace PCLPatcher
             {
                 try { if (tempPath != null && File.Exists(tempPath)) File.Delete(tempPath); } catch { }
                 log("覆盖失败：" + ex.Message);
+                string currentHash = File.Exists(target.ExePath) ? HashUtil.Sha256File(target.ExePath) : "";
+                if (!replaced && !string.Equals(currentHash, target.Sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 本工具尚未写入目标时，目标被其它程序改动，不能把这次改动误当成我们的写入去回滚。
+                    manifest.State = "aborted";
+                    try { manifest.Save(); } catch { }
+                    log("目标文件在写入前已被其它程序修改，已中止；备份保留在：" + transactionDir);
+                    throw new PatcherException("目标文件在写入前被其它程序修改，本次未覆盖 PCL。", ex);
+                }
                 bool restored = false;
                 try
                 {
-                    if (File.Exists(target.ExePath) &&
-                        string.Equals(HashUtil.Sha256File(target.ExePath), target.Sha256, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(currentHash, target.Sha256, StringComparison.OrdinalIgnoreCase))
                     {
                         restored = true;
                         log("目标文件尚未被改变，无需恢复。");
@@ -535,7 +622,7 @@ namespace PCLPatcher
                     else
                     {
                         log("正在恢复覆盖前的 PCL…");
-                        RestoreFile(transactionDir, manifest, log);
+                        RestoreFile(manifest, _payload.Sha256, true, log);
                         restored = true;
                     }
                     manifest.State = "rolled_back";
@@ -553,21 +640,72 @@ namespace PCLPatcher
             }
         }
 
-        public PatchResult RollbackLatest(string targetDirectory, Action<string> log)
+        public PatchResult Rollback(TargetInfo target, PatchManifest manifest, Action<string> log)
         {
-            PatchManifest manifest = FindBackups(targetDirectory)
-                .Where(m => m.State == "applied")
-                .OrderByDescending(m => m.CreatedUtc, StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault();
-            if (manifest == null)
-                throw new PatcherException("没有找到可还原的上次升级备份。");
+            if (_payload == null) throw new PatcherException("当前程序没有内置 payload，不能校验还原目标。");
+            if (target == null) throw new PatcherException("请先选择要还原的目标 PCL。");
+            if (manifest == null) throw new PatcherException("没有选择备份事务。");
+            if (!IsRollbackCandidate(manifest, target))
+                throw new PatcherException("该备份不属于当前目标或当前内置版本，拒绝还原。");
+
+            TargetInfo current = TargetInfo.Inspect(target.ExePath);
+            if (!string.Equals(current.Sha256, _payload.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new PatcherException("目标不是当前内置版本，无法安全还原（当前 SHA256：" + ShortHash(current.Sha256) + "）。");
+
             log("找到备份事务：" + manifest.TransactionId + "（" + manifest.CreatedUtc + "）");
             log("将还原：" + manifest.TargetPath);
-            RestoreFile(manifest.DirectoryPath, manifest, log);
+            RestoreFile(manifest, _payload.Sha256, false, log);
             manifest.State = "rolled_back";
             manifest.Save();
             log("还原完成。");
             return new PatchResult { TransactionDirectory = manifest.DirectoryPath, TargetVersion = manifest.PayloadVersion };
+        }
+
+        public List<PatchManifest> GetRollbackCandidates(TargetInfo target)
+        {
+            List<PatchManifest> result = new List<PatchManifest>();
+            if (_payload == null || target == null) return result;
+            try
+            {
+                TargetInfo current = TargetInfo.Inspect(target.ExePath);
+                if (!string.Equals(current.Sha256, _payload.Sha256, StringComparison.OrdinalIgnoreCase)) return result;
+            }
+            catch
+            {
+                return result;
+            }
+            try
+            {
+                result.AddRange(FindBackups(target.Directory)
+                    .Where(manifest => IsRollbackCandidate(manifest, target))
+                    .OrderByDescending(manifest => manifest.CreatedUtc, StringComparer.OrdinalIgnoreCase));
+            }
+            catch
+            {
+            }
+            return result;
+        }
+
+        public bool CanRollback(TargetInfo target)
+        {
+            return GetRollbackCandidates(target).Count > 0;
+        }
+
+        private bool IsRollbackCandidate(PatchManifest manifest, TargetInfo target)
+        {
+            if (manifest == null || target == null || _payload == null) return false;
+            if (manifest.State != "applied" && manifest.State != "applying" && manifest.State != "rollback_failed") return false;
+            if (!string.Equals(manifest.PostSha256, _payload.Sha256, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!string.Equals(manifest.PayloadSha256, _payload.Sha256, StringComparison.OrdinalIgnoreCase)) return false;
+            try
+            {
+                if (!string.Equals(Path.GetFullPath(manifest.TargetPath), Path.GetFullPath(target.ExePath), StringComparison.OrdinalIgnoreCase)) return false;
+            }
+            catch
+            {
+                return false;
+            }
+            return true;
         }
 
         public IEnumerable<PatchManifest> FindBackups(string targetDirectory)
@@ -591,21 +729,21 @@ namespace PCLPatcher
             }
         }
 
-        public bool HasBackup(string targetDirectory)
-        {
-            return FindBackups(targetDirectory).Any(m => m.State == "applied");
-        }
-
-        private void RestoreFile(string transactionDirectory, PatchManifest manifest, Action<string> log)
+        private void RestoreFile(PatchManifest manifest, string expectedCurrentHash, bool internalRollback, Action<string> log)
         {
             string backupPath = manifest.BackupPath;
             if (!File.Exists(backupPath)) throw new PatcherException("备份文件不存在：" + backupPath);
             if (!string.Equals(HashUtil.Sha256File(backupPath), manifest.PreSha256, StringComparison.OrdinalIgnoreCase))
                 throw new PatcherException("备份文件 SHA256 校验失败：" + backupPath);
+            if (!string.Equals(manifest.PostSha256, expectedCurrentHash, StringComparison.OrdinalIgnoreCase))
+                throw new PatcherException("备份清单的写入后哈希与本次预期不一致，拒绝还原。");
             string targetPath = manifest.TargetPath;
             string targetDirectory = Path.GetDirectoryName(targetPath);
             if (!Directory.Exists(targetDirectory)) throw new PatcherException("目标目录不存在：" + targetDirectory);
-            if (File.Exists(targetPath))
+            bool targetExists = File.Exists(targetPath);
+            if (!targetExists && !internalRollback)
+                throw new PatcherException("目标 PCL 文件不存在，无法安全还原：" + targetPath);
+            if (targetExists)
             {
                 string currentHash = HashUtil.Sha256File(targetPath);
                 if (string.Equals(currentHash, manifest.PreSha256, StringComparison.OrdinalIgnoreCase))
@@ -613,7 +751,7 @@ namespace PCLPatcher
                     log("目标文件已经是备份时的版本，无需再次写入。");
                     return;
                 }
-                if (!string.Equals(currentHash, manifest.PostSha256, StringComparison.OrdinalIgnoreCase))
+                if (!internalRollback && !string.Equals(currentHash, expectedCurrentHash, StringComparison.OrdinalIgnoreCase))
                     throw new PatcherException("目标文件已被其它程序修改，无法安全还原（当前 SHA256：" + ShortHash(currentHash) + "）。");
                 EnsureCanReplace(targetPath);
             }
@@ -687,8 +825,19 @@ namespace PCLPatcher
                 string afterHash = HashUtil.Sha256File(target.ExePath);
                 if (!string.Equals(afterHash, payload.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new PatcherException("自测覆盖后的目标文件 SHA256 不等于内置 payload。");
-                log("覆盖后校验通过，开始还原自测…");
-                service.RollbackLatest(target.Directory, log);
+                TargetInfo appliedTarget = TargetInfo.Inspect(target.ExePath);
+                log("验证已覆盖目标不会重复备份…");
+                PatchResult repeat = service.Apply(appliedTarget, log);
+                if (!repeat.AlreadyUpToDate) throw new PatcherException("自测重复覆盖未判定为已是最新。");
+                PatchManifest manifest = service.FindBackups(target.Directory)
+                    .OrderByDescending(m => m.CreatedUtc, StringComparer.OrdinalIgnoreCase)
+                    .FirstOrDefault(m => m.State == "applied" && string.Equals(m.PostSha256, payload.Sha256, StringComparison.OrdinalIgnoreCase));
+                if (manifest == null) throw new PatcherException("自测未找到已应用的备份事务。");
+                // 模拟“替换成功但来不及写 applied 状态就中断”，验证仍可安全回退。
+                manifest.State = "applying";
+                manifest.Save();
+                log("覆盖后校验通过，开始中断恢复式还原自测…");
+                service.Rollback(appliedTarget, manifest, log);
                 string restoredHash = HashUtil.Sha256File(target.ExePath);
                 if (!string.Equals(restoredHash, originalHash, StringComparison.OrdinalIgnoreCase))
                     throw new PatcherException("自测还原后的目标文件 SHA256 不等于原始文件。");

@@ -33,11 +33,18 @@ Public Class PageOtherLog
     Private _lastWrite As DateTime
     Private _lastText As String = ""
     Private _lastSourcePath As String = ""
+    Private _hasLogContent As Boolean
+    Private _visibilityHooked As Boolean
 
     Private Sub PageOtherLog_Loaded(sender As Object, e As RoutedEventArgs) Handles Me.Loaded
         EnsureTimer()
+        If Not _visibilityHooked Then
+            AddHandler Me.IsVisibleChanged, AddressOf PageOtherLog_IsVisibleChanged
+            _visibilityHooked = True
+        End If
         RefreshLists()
         UpdateSourceUi(False)
+        UpdateTimerState()
         RefreshLog(True)
     End Sub
 
@@ -51,6 +58,11 @@ Public Class PageOtherLog
 
     Private Sub PageOtherLog_PageExit() Handles Me.PageExit
         If _timer IsNot Nothing Then _timer.Stop()
+    End Sub
+
+    Private Sub PageOtherLog_IsVisibleChanged(sender As Object, e As DependencyPropertyChangedEventArgs)
+        EnsureTimer()
+        UpdateTimerState()
     End Sub
 
     Private Sub PageOtherLog_Unloaded(sender As Object, e As RoutedEventArgs) Handles Me.Unloaded
@@ -77,6 +89,9 @@ Public Class PageOtherLog
             _timer.Stop()
             Return
         End If
+        Dim OwnerWindow = Window.GetWindow(Me)
+        If OwnerWindow IsNot Nothing AndAlso OwnerWindow.WindowState = WindowState.Minimized Then Return
+        If TextLog.IsKeyboardFocusWithin OrElse TextLog.SelectionLength > 0 Then Return
         RefreshLog(False)
     End Sub
 
@@ -116,18 +131,32 @@ Public Class PageOtherLog
         Dim PreviousItem = TryCast(ComboPclLog.SelectedItem, MyComboBoxItem)
         If PreviousItem IsNot Nothing AndAlso PreviousItem.Tag IsNot Nothing Then PreviousPath = PreviousItem.Tag.ToString()
         ComboPclLog.Items.Clear()
-        Dim FirstIndex As Integer = -1
+        Dim FilePaths As New List(Of String)
         For Index = 1 To 5
             Dim Path = Paths.BaseThenName & "Log" & Index & ".txt"
             If Not File.Exists(Path) AndAlso Index > 1 Then Continue For
-            Dim Item As New MyComboBoxItem With {
-                .Content = "Log" & Index & ".txt" & If(File.Exists(Path), "", "（尚未生成）"),
-                .Tag = Path
-            }
-            ComboPclLog.Items.Add(Item)
-            If FirstIndex = -1 Then FirstIndex = 0
+            FilePaths.Add(Path)
         Next
-        If FirstIndex < 0 Then
+        Dim UpdateLogFolder = Paths.BaseThenName & "UpdateLogs\"
+        Try
+            If Directory.Exists(UpdateLogFolder) Then
+                For Each Path In Directory.GetFiles(UpdateLogFolder, "Update-*.log").
+                    OrderByDescending(Function(File) File.GetLastWriteTimeUtc(File)).Take(20)
+                    FilePaths.Add(Path)
+                Next
+            End If
+        Catch
+            '更新日志目录不可读时仍应显示 PCL 主日志。
+        End Try
+        For Each Path In FilePaths
+            Dim Label = If(Path.StartsWith(UpdateLogFolder, StringComparison.OrdinalIgnoreCase), "更新日志：" & Path.GetFileName(Path), Path.GetFileName(Path))
+            If Not File.Exists(Path) Then Label &= "（尚未生成）"
+            ComboPclLog.Items.Add(New MyComboBoxItem With {
+                .Content = Label,
+                .Tag = Path
+            })
+        Next
+        If ComboPclLog.Items.Count = 0 Then
             ComboPclLog.SelectedIndex = -1
             Return
         End If
@@ -300,12 +329,11 @@ Public Class PageOtherLog
     End Sub
 
     Private Sub BtnCopyLog_Click(sender As Object, e As EventArgs) Handles BtnCopyLog.Click
-        If String.IsNullOrEmpty(TextLog.Text) Then
+        If Not _hasLogContent Then
             Hint("当前没有可复制的日志内容。", HintType.Blue)
             Return
         End If
         ClipboardSet(TextLog.Text)
-        Hint("已复制当前显示的日志内容。", HintType.Green)
     End Sub
 
     Private Sub BtnOpenLog_Click(sender As Object, e As EventArgs) Handles BtnOpenLog.Click
@@ -363,7 +391,7 @@ Public Class PageOtherLog
         If WatcherSource Then
             Dim WatcherKey = "watcher:" & SourcePath
             If Not Force AndAlso WatcherKey = _lastKey AndAlso TextLog.Text = _lastText Then Return
-            Dim Lines As String() = {}
+            Dim Lines As String() = Array.Empty(Of String)()
             Try
                 If McLaunchWatcher IsNot Nothing Then Lines = McLaunchWatcher.LatestLog.ToArray()
             Catch
@@ -393,10 +421,11 @@ Public Class PageOtherLog
             UpdateLogLabels(SourceLabel, InstanceName)
             Return
         End If
-        Dim Truncated As Boolean = False
+        Dim TruncatedBytes As Boolean = False
+        Dim TruncatedLines As Boolean = False
         Dim LogText As String
         Try
-            LogText = ReadLogTail(SourcePath, MaxTailBytes, MaxTailLines, Truncated)
+            LogText = ReadLogTail(SourcePath, MaxTailBytes, MaxTailLines, TruncatedBytes, TruncatedLines)
         Catch ex As Exception
             LabLogHint.Text = "读取日志失败：" & ex.Message
             Return
@@ -406,8 +435,11 @@ Public Class PageOtherLog
             LabLogHint.Text = "日志文件目前为空。"
         Else
             SetLogText(LogText, Key, Info.Length, Info.LastWriteTimeUtc, Force)
+            Dim TruncatedParts As New List(Of String)
+            If TruncatedBytes Then TruncatedParts.Add("仅显示末尾 " & (MaxTailBytes / 1024) & " KiB")
+            If TruncatedLines Then TruncatedParts.Add("仅显示末尾 " & MaxTailLines & " 行")
             LabLogHint.Text = "最后修改：" & Info.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss") &
-                              If(Truncated, $" · 仅显示末尾 {MaxTailLines} 行（完整内容请打开文件）", " · 已显示完整内容")
+                              If(TruncatedParts.Count > 0, " · " & String.Join("，", TruncatedParts) & "（完整内容请打开文件）", " · 已显示完整内容")
         End If
         UpdateLogLabels(SourceLabel, InstanceName)
         UpdateTimerState()
@@ -420,6 +452,7 @@ Public Class PageOtherLog
     Private Sub ShowEmptyLog(Message As String, SourcePath As String)
         _lastKey = ""
         _lastText = ""
+        _hasLogContent = False
         TextLog.Text = Message
         _lastSourcePath = SourcePath
         BtnOpenLog.IsEnabled = Not String.IsNullOrEmpty(SourcePath) AndAlso File.Exists(SourcePath)
@@ -438,11 +471,13 @@ Public Class PageOtherLog
             _lastKey = Key
             _lastLength = Length
             _lastWrite = WriteTime
+            _hasLogContent = Not String.IsNullOrEmpty(Text)
             If WasAtEnd Then ScrollLogToEnd()
             Return
         End If
         TextLog.Text = Text
         _lastText = Text
+        _hasLogContent = Not String.IsNullOrEmpty(Text)
         _lastKey = Key
         _lastLength = Length
         _lastWrite = WriteTime
@@ -453,13 +488,14 @@ Public Class PageOtherLog
         Dispatcher.BeginInvoke(New Action(Sub() TextLog.ScrollToEnd()))
     End Sub
 
-    Private Function ReadLogTail(Path As String, MaxBytes As Integer, MaxLines As Integer, ByRef Truncated As Boolean) As String
-        Truncated = False
+    Private Function ReadLogTail(Path As String, MaxBytes As Integer, MaxLines As Integer, ByRef TruncatedBytes As Boolean, ByRef TruncatedLines As Boolean) As String
+        TruncatedBytes = False
+        TruncatedLines = False
         Using Stream As New FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite Or FileShare.Delete)
             Dim Length = Stream.Length
             If Length <= 0 Then Return ""
             Dim Start = If(Length > MaxBytes, Length - MaxBytes, 0L)
-            If Start > 0 Then Truncated = True
+            If Start > 0 Then TruncatedBytes = True
             Dim Count = CInt(Length - Start)
             Dim Buffer(Count - 1) As Byte
             Stream.Seek(Start, SeekOrigin.Begin)
@@ -479,7 +515,7 @@ Public Class PageOtherLog
             Dim Lines = Text.Split(New Char() {ChrW(10)}, StringSplitOptions.None)
             If Lines.Length > MaxLines Then
                 Text = String.Join(vbLf, Lines.Skip(Lines.Length - MaxLines).ToArray())
-                Truncated = True
+                TruncatedLines = True
             Else
                 Text = String.Join(vbLf, Lines)
             End If
