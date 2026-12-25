@@ -2041,7 +2041,7 @@ Retry:
             End Sub}
             Dim Worker As New RedoableWorker(Sub() Loader.WaitForExit(Instance.PathVersion))
             '启动
-            If McInstanceLock.TryAcquire(Worker, Instance.PathVersion) Then
+            If McInstanceLock.TryAcquire(Worker, Instance) Then
                 AddHandler Worker.Stopped, Sub() RunInUi(Sub() LoaderFolderRun(McInstanceListLoader, McFolderSelected, LoaderFolderRunType.ForceRun, MaxDepth:=1, ExtraPath:="versions\"))
                 Worker.Start()
                 '加锁后刷新版本列表，隐藏正在修改的实例。

@@ -45,7 +45,7 @@ public static class UpdateStager {
             if (package.HasSignature && package.SignatureVersion >= 2) {
                 VerifyAndStageV2(package, plan, selected, readEntries, ref processed, totalBytes, progress, cancellation);
             } else if (package.HasSignature) {
-                VerifyV1(package, plan);
+                VerifyV1(package, plan, progress, cancellation);
                 StageSelected(package, plan, selected, readEntries, ref processed, totalBytes, progress, cancellation);
             } else {
                 package.SetSignatureResult(null, "未签名");
@@ -59,12 +59,26 @@ public static class UpdateStager {
         progress?.Invoke(1.0);
     }
 
-    private static void VerifyV1(UpdatePackage package, UpdatePlan plan) {
+    private static void VerifyV1(UpdatePackage package, UpdatePlan plan, Action<double> progress, CancellationToken cancellation) {
         if (package.Format == UpdatePackageFormat.Eapk2) throw new InvalidDataException("EAPK2 不支持 v1 签名，拒绝继续");
         List<(string Name, long Size, uint Crc)> entries = new();
+        long total = 0;
         foreach (PackageEntry entry in package.Entries) {
             if (entry.RawName == "ea_manifest.json") continue;
             entries.Add((entry.RawName, entry.LogicalSize, entry.Crc32));
+            total += Math.Max(0, entry.LogicalSize);
+        }
+        // v1 签名载荷只信任中央目录的 CRC/大小；先逐条读出逻辑内容并重算 CRC，防止“改内容但不改中央目录字段”。
+        long processed = 0;
+        try {
+            foreach (PackageEntry entry in package.Entries) {
+                if (entry.RawName == "ea_manifest.json") continue;
+                cancellation.ThrowIfCancellationRequested();
+                ReadEntry(package, entry, null, null, ref processed, total, progress, cancellation);
+            }
+        } catch (Exception ex) when (ex is InvalidDataException || ex is IOException) {
+            package.SetSignatureResult(false, "完整性校验不通过（包内容与签名不符）");
+            throw;
         }
         string payload = CanonicalJson.SignaturePayloadV1(package.Settings, package.Manifest, entries);
         string actual = UpdateHashing.ComputeHash(System.Text.Encoding.UTF8.GetBytes(payload), "sha256");

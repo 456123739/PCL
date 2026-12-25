@@ -18,6 +18,7 @@ public sealed class Eapk2PackageReader : IDisposable {
     private const int MaxBlocks = 200000;
     private const int MaxEntries = 500000;
     private const long MaxLogicalSize = 2L << 30;
+    private const long MaxTotalLogical = 32L << 30;
     private const int MaxInlineTotal = 16 << 20;
     private const int MinBlockSize = 64 << 10;
     private const int MaxBlockSize = 512 << 20;
@@ -120,6 +121,7 @@ public sealed class Eapk2PackageReader : IDisposable {
         JArray entries = header["entries"] as JArray ?? throw new InvalidDataException("EAPK2 entries 不是数组");
         if (entries.Count > MaxEntries) throw new InvalidDataException("EAPK2 条目过多");
         HashSet<string> seen = new(StringComparer.Ordinal);
+        long totalLogical = 0;
         for (int i = 0; i < entries.Count; i++) {
             JObject item = entries[i] as JObject ?? throw new InvalidDataException($"EAPK2 条目 {i} 不是对象");
             string name = item["name"]?.ToString();
@@ -128,6 +130,8 @@ public sealed class Eapk2PackageReader : IDisposable {
             long size = ToLong(item["size"] ?? 0, name + " 的逻辑大小");
             long stored = ToLong(item["stored"] ?? 0, name + " 的存储大小");
             if (size < 0 || stored < 0 || size > MaxLogicalSize || stored > MaxLogicalSize) throw new InvalidDataException(name + " 的大小超出上限");
+            totalLogical += size;
+            if (totalLogical > MaxTotalLogical) throw new InvalidDataException("EAPK2 条目逻辑总大小超出上限");
             string transform = item["transform"]?.ToString();
             PackageTransform transform2;
             if (string.IsNullOrEmpty(transform)) transform2 = PackageTransform.None;

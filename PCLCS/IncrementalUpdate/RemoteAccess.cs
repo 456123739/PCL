@@ -32,6 +32,10 @@ public sealed class HttpRangeSource : IRandomAccessSource {
     private readonly FileRandomAccessSource _fullSource;
     private readonly string _tempPath;
     private readonly string _expectedSha1;
+    private readonly object _cacheLock = new();
+    private long _cacheStart = -1;
+    private byte[] _cache;
+    private const int ReadAheadSize = 2 << 20;
 
     private HttpRangeSource(IReadOnlyList<string> urls, string expectedSha1, long expectedSize, Action<long, long> progress, CancellationToken cancellation) {
         _urls = urls;
@@ -66,6 +70,27 @@ public sealed class HttpRangeSource : IRandomAccessSource {
             _fullSource.Read(offset, buffer, bufferOffset, count);
             return;
         }
+        lock (_cacheLock) {
+            while (count > 0) {
+                if (_cache == null || offset < _cacheStart || offset >= _cacheStart + _cache.Length) {
+                    long blockStart = offset / ReadAheadSize * ReadAheadSize;
+                    int blockLength = (int)Math.Min(ReadAheadSize, _length - blockStart);
+                    byte[] block = new byte[blockLength];
+                    ReadCachedRange(blockStart, block, 0, blockLength);
+                    _cacheStart = blockStart;
+                    _cache = block;
+                }
+                int cacheOffset = (int)(offset - _cacheStart);
+                int take = Math.Min(count, _cache.Length - cacheOffset);
+                Buffer.BlockCopy(_cache, cacheOffset, buffer, bufferOffset, take);
+                offset += take;
+                bufferOffset += take;
+                count -= take;
+            }
+        }
+    }
+
+    private void ReadCachedRange(long offset, byte[] buffer, int bufferOffset, int count) {
         Exception last = null;
         for (int attempt = 0; attempt < 3; attempt++) {
             foreach (string url in _urls) {
@@ -202,8 +227,22 @@ public sealed class HttpRangeSource : IRandomAccessSource {
         string hash = UpdateHashing.Hex(sha1.Hash);
         computedSha1 = hash;
         if (expectedSize > 0 && total != expectedSize) throw new InvalidDataException($"更新包大小不符：预期 {expectedSize}，实际 {total}");
-        if (!string.IsNullOrEmpty(expectedSha1) && !UpdateHashing.EqualsHex(expectedSha1, hash)) throw new InvalidDataException("更新包 SHA1 校验失败");
+        if (!string.IsNullOrEmpty(expectedSha1)) {
+            string expectedAlgorithm = AlgorithmFromHash(expectedSha1);
+            string actual = expectedAlgorithm == "sha1" ? hash : UpdateHashing.ComputeFileHash(temp, expectedAlgorithm);
+            if (!UpdateHashing.EqualsHex(expectedSha1, actual)) throw new InvalidDataException($"更新包 {expectedAlgorithm} 校验失败");
+        }
         return total;
+    }
+
+    private static string AlgorithmFromHash(string hash) {
+        switch ((hash ?? "").Trim().Length) {
+            case 32: return "md5";
+            case 40: return "sha1";
+            case 64: return "sha256";
+            case 128: return "sha512";
+            default: throw new InvalidDataException("更新包平台的哈希长度不受支持：" + (hash ?? "").Length);
+        }
     }
 
     public void Dispose() {

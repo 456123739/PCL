@@ -221,8 +221,8 @@ public sealed class Blake2b128 : IDisposable {
         if (_finished) throw new InvalidOperationException("哈希已结束");
         while (count > 0) {
             if (_bufferLength == 128) {
-                Compress(false);
                 AddCounter(128);
+                Compress(false);
                 _bufferLength = 0;
             }
             int take = Math.Min(128 - _bufferLength, count);

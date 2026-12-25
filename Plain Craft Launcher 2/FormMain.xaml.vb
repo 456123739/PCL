@@ -1069,7 +1069,7 @@ Public Class FormMain
                 Sub()
                     IsUpdatePage = FrmMain.PageCurrent = FormMain.PageType.InstanceSetup AndAlso
                                    FrmMain.PageCurrentSub = FormMain.PageSubType.InstanceUpdate
-                    If IsUpdatePage Then
+                    If FrmMain.PageCurrent = FormMain.PageType.InstanceSetup Then
                         UpdateTarget = PageInstanceLeft.Instance
                     Else
                         UpdateTarget = McInstanceSelected

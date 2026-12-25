@@ -11,6 +11,7 @@ namespace PCLCS.IncrementalUpdate;
 
 /// <summary>根据更新包目录与当前实例生成唯一的文件级计划。计划阶段不写实例、不联网。</summary>
 public static class UpdatePlanner {
+    private static readonly Encoding Latin1 = Encoding.GetEncoding(28591);
     public const string RootGroup = "#root";
     public const string ManifestRelativePath = ".pcl-update/manifest.json";
 
@@ -114,6 +115,7 @@ public static class UpdatePlanner {
         string root = Path.GetFullPath(instanceRoot);
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException("实例目录不存在：" + root);
         cancellation.ThrowIfCancellationRequested();
+        using UpdateProcessLock processLock = UpdateProcessLock.Acquire(root);
 
         UpdatePlan plan = new() {
             InstanceRoot = root,
@@ -154,13 +156,20 @@ public static class UpdatePlanner {
             cancellation.ThrowIfCancellationRequested();
             if (targetPaths.Contains(path)) continue;
             string group = PathSafety.GetGroupKey(path);
-            if (group == RootGroup || !targetGroups.Contains(group)) continue;
-            if (!plan.Policies.Groups.TryGetValue(group, out PolicyGroup policy) || !policy.Enabled) continue;
+            if (group == RootGroup) continue;
+            bool policyKnown = plan.Policies.Groups.TryGetValue(group, out PolicyGroup policy);
+            if (policyKnown && !policy.Enabled) continue;
+            if (!previousExists) {
+                // 首次没有旧清单：默认不删除任何本地额外文件；只有显式允许且该目录出现在新包中时才清理。
+                if (!plan.Policies.AllowInitialDelete || !targetGroups.Contains(group)) continue;
+            } else if (!previousFiles.ContainsKey(path)) {
+                // 有旧清单后只删除上次由本功能管理过的文件，保留用户自装文件。
+                continue;
+            }
             UpdateStrategy strategy = ResolveStrategy(plan.Policies, path);
             if (strategy != UpdateStrategy.FullMatch) continue;
             if (partialTops.Contains(group)) continue;
             if (PathSafety.IsProtectedDeletion(path) || PathSafety.IsProtected(path, instanceName)) continue;
-            if (previousExists && !previousFiles.ContainsKey(path)) continue;
             bool userModified = false;
             if (previousExists && previousFiles.TryGetValue(path, out string previousHash) && !string.IsNullOrEmpty(previousHash)) {
                 try {
@@ -169,6 +178,13 @@ public static class UpdatePlanner {
                 } catch { }
             }
             if (userModified) userModifiedCount++;
+            string snapshotSha1;
+            try { snapshotSha1 = UpdateHashing.ComputeFileHash(PathSafety.CombineWithin(root, path), "sha1"); }
+            catch (Exception ex) { plan.Errors.Add($"{path}：无法读取待删除文件：{ex.Message}"); continue; }
+            string reason;
+            if (!previousExists) reason = "完全匹配：首次更新显式允许删除本地未管理文件";
+            else if (!policyKnown) reason = "完全匹配：新版本已不再包含该目录，删除上次受管文件";
+            else reason = userModified ? "完全匹配：删除（本地文件与上次更新清单不一致）" : "完全匹配：新版本已移除";
             PlanEntry entry = new() {
                 RelativePath = path,
                 Change = UpdateChange.Delete,
@@ -178,7 +194,8 @@ public static class UpdatePlanner {
                 NeedsSource = false,
                 UserModified = userModified,
                 DeletionAllowed = true,
-                Reason = userModified ? "完全匹配：删除（本地文件与上次更新清单不一致）" : "完全匹配：新版本已移除"
+                LocalSha1 = snapshotSha1,
+                Reason = reason
             };
             plan.Entries.Add(entry);
             plan.DeleteCount++;
@@ -187,7 +204,10 @@ public static class UpdatePlanner {
             if (progress != null && total > 0) progress(Math.Min(1.0, done / (double)total));
         }
         if (userModifiedCount > 0) AddWarning(plan, $"有 {userModifiedCount} 个受管文件在本地被修改，按当前策略仍会更新或删除。");
-        if (!previousExists && plan.DeleteCount > 0) AddWarning(plan, "首次更新未找到旧版本清单：完全匹配目录中被新版本遗漏的本地文件也会被删除。如不想删除，请改用替换重名并取消勾选对应目录。");
+        if (!previousExists) {
+            if (plan.DeleteCount > 0) AddWarning(plan, "首次更新未找到旧版本清单：已按你的明确选择删除完全匹配目录中的本地额外文件。");
+            else AddWarning(plan, "首次更新未找到旧版本清单：为避免误删用户文件，本次不会删除本地额外文件；如需清理请在更新策略中显式允许。");
+        }
 
         plan.PlanId = ComputePlanId(package);
         plan.StageDirectory = Path.Combine(root, ".pcl-update", "stage", plan.PlanId);
@@ -324,6 +344,11 @@ public static class UpdatePlanner {
             AddWarning(plan, "缺少可校验的目标哈希，将按变化处理：" + path);
         }
 
+        if (exists && strategy == UpdateStrategy.MergeKeys && entry.Change != UpdateChange.Unchanged) {
+            try {
+                if (IsMergeKeysCurrent(package, entry, full)) entry.Change = UpdateChange.Unchanged;
+            } catch { /* 读不到包内内容时继续按普通覆盖处理 */ }
+        }
         if (entry.Change == UpdateChange.Unchanged) {
             plan.UnchangedCount++;
             entry.NeedsSource = false;
@@ -341,6 +366,10 @@ public static class UpdatePlanner {
         }
 
         entry.Change = entry.Change == UpdateChange.Add ? UpdateChange.Add : UpdateChange.Modify;
+        if (exists && entry.Change == UpdateChange.Modify) {
+            try { entry.LocalSha1 = UpdateHashing.ComputeFileHash(full, "sha1"); }
+            catch (Exception ex) { plan.Errors.Add($"{path}：无法读取本地文件快照：{ex.Message}"); MarkSkip(entry, plan, "本地文件读取失败"); return; }
+        }
         entry.NeedsSource = true;
         entry.Reason = entry.Change == UpdateChange.Add ? "新增" : "覆盖更新";
         if (entry.Strategy == UpdateStrategy.MergeKeys) {
@@ -353,6 +382,45 @@ public static class UpdatePlanner {
         plan.WriteBytes += size;
         if (file.Source == UpdateSourceKind.Download) plan.DownloadBytes += size;
         else { plan.PackageReadBytes += size; plan.ExtractBytes += size; }
+    }
+
+    private static bool IsMergeKeysCurrent(UpdatePackage package, PlanEntry entry, string localPath) {
+        if (entry.PackageEntry == null) return false;
+        if (new FileInfo(localPath).Length > 64L << 20) return false;
+        byte[] newData;
+        try { newData = package.ReadEntry(entry.PackageEntry, 64L << 20); } catch { return false; }
+        byte[] localData = File.ReadAllBytes(localPath);
+        string newText = Latin1.GetString(newData);
+        string localText = Latin1.GetString(localData);
+        if (!NonKeyLines(newText).SequenceEqual(NonKeyLines(localText))) return false;
+        HashSet<string> localKeys = KeyNames(localText);
+        foreach (string key in KeyNames(newText)) if (!localKeys.Contains(key)) return false;
+        return true;
+    }
+
+    private static List<string> NonKeyLines(string text) {
+        List<string> result = new();
+        foreach (string line in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')) {
+            string trimmed = line.Trim();
+            int colon = trimmed.IndexOf(':');
+            string name = colon > 0 ? trimmed.Substring(0, colon) : "";
+            if (!name.StartsWith("key_", StringComparison.Ordinal)) result.Add(line);
+        }
+        while (result.Count > 0 && result[result.Count - 1].Length == 0) result.RemoveAt(result.Count - 1);
+        return result;
+    }
+
+    private static HashSet<string> KeyNames(string text) {
+        HashSet<string> result = new(StringComparer.Ordinal);
+        foreach (string line in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')) {
+            string trimmed = line.Trim();
+            int colon = trimmed.IndexOf(':');
+            if (colon > 0) {
+                string name = trimmed.Substring(0, colon);
+                if (name.StartsWith("key_", StringComparison.Ordinal)) result.Add(name);
+            }
+        }
+        return result;
     }
 
     private static bool CompareLocal(string fullPath, long localSize, string algorithm, string expected, bool isCrc, long expectedSize) {
@@ -377,7 +445,8 @@ public static class UpdatePlanner {
         if (supplied == null) return defaults;
         UpdatePolicySet result = new() {
             Groups = new Dictionary<string, PolicyGroup>(StringComparer.OrdinalIgnoreCase),
-            PathStrategies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            PathStrategies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+            AllowInitialDelete = supplied.AllowInitialDelete
         };
         foreach (KeyValuePair<string, PolicyGroup> pair in defaults.Groups) result.Groups[pair.Key] = pair.Value;
         foreach (KeyValuePair<string, string> pair in defaults.PathStrategies) result.PathStrategies[pair.Key] = pair.Value;
@@ -418,11 +487,12 @@ public static class UpdatePlanner {
         exists = true;
         try {
             JObject json = CanonicalJson.ParseObject(File.ReadAllBytes(path), "上一次更新清单");
-            if (json["files"] is JObject objectFiles) {
+            JToken filesToken = json["files"] ?? json["Files"];
+            if (filesToken is JObject objectFiles) {
                 foreach (JProperty property in objectFiles.Properties()) {
                     string rel;
                     try { rel = PathSafety.NormalizeRelative(property.Name); } catch { continue; }
-                    string sha1 = property.Value?["sha1"]?.ToString();
+                    string sha1 = property.Value?["sha1"]?.ToString() ?? property.Value?["Sha1"]?.ToString();
                     if (!string.IsNullOrEmpty(sha1)) files[rel] = sha1;
                 }
             }

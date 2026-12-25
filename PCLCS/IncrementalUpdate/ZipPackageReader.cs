@@ -16,6 +16,8 @@ public sealed class ZipPackageReader : IDisposable {
     private const uint Zip64LocatorSignature = 0x07064b50;
     private const long MaxCentralDirectory = 512L << 20;
     private const int MaxEntries = 500000;
+    private const long MaxEntryUncompressed = 2L << 30;
+    private const long MaxTotalUncompressed = 32L << 30;
     private readonly IRandomAccessSource _source;
     private readonly List<PackageEntry> _entries = new();
 
@@ -73,7 +75,7 @@ public sealed class ZipPackageReader : IDisposable {
         for (int i = tailLength - 22; i >= 0; i--) {
             if (ReadU32(tail, i) != EndOfCentralDirectorySignature) continue;
             int commentLength = ReadU16(tail, i + 20);
-            if (i + 22 + commentLength <= tailLength) {
+            if (i + 22 + commentLength == tailLength) {
                 eocdOffset = _source.Length - tailLength + i;
                 break;
             }
@@ -89,6 +91,8 @@ public sealed class ZipPackageReader : IDisposable {
         uint cdSize = ReadU32(eocd, 12);
         uint cdOffset = ReadU32(eocd, 16);
         bool zip64 = diskNumber == 0xFFFF || cdDisk == 0xFFFF || entriesOnDisk == 0xFFFF || entriesTotal == 0xFFFF || cdSize == 0xFFFFFFFF || cdOffset == 0xFFFFFFFF;
+        if (!zip64 && (diskNumber != 0 || cdDisk != 0 || entriesOnDisk != entriesTotal))
+            throw new InvalidDataException("不支持分卷 ZIP");
         if (zip64) {
             if (eocdOffset < 20) throw new InvalidDataException("Zip64 定位器缺失");
             byte[] locator = new byte[20];
@@ -100,6 +104,7 @@ public sealed class ZipPackageReader : IDisposable {
             byte[] record = new byte[56];
             _source.Read((long)zip64Offset, record, 0, 56);
             if (ReadU32(record, 0) != Zip64EndOfCentralDirectorySignature) throw new InvalidDataException("Zip64 结束记录签名无效");
+            if (ReadU32(record, 16) != 0 || ReadU32(record, 20) != 0) throw new InvalidDataException("不支持分卷 ZIP");
             entriesTotal = ToUInt32(ReadU64(record, 32));
             entriesOnDisk = ToUInt32(ReadU64(record, 24));
             cdSize = ToUInt32(ReadU64(record, 40));
@@ -112,6 +117,7 @@ public sealed class ZipPackageReader : IDisposable {
         _source.Read(cdOffset, directory, 0, directory.Length);
         int pos = 0;
         int ordinal = 0;
+        ulong totalUncompressed = 0;
         while (pos < directory.Length && (uint)ordinal < entriesTotal) {
             if (pos + 46 > directory.Length) throw new InvalidDataException("ZIP 中央目录条目截断");
             if (ReadU32(directory, pos) != CentralHeaderSignature) throw new InvalidDataException("ZIP 中央目录条目签名无效");
@@ -138,6 +144,11 @@ public sealed class ZipPackageReader : IDisposable {
             if (uncompressed > uint.MaxValue || compressed > uint.MaxValue || localOffset > long.MaxValue) throw new InvalidDataException("Zip64 字段超出支持范围");
             if (uncompressed > (ulong)long.MaxValue || compressed > (ulong)long.MaxValue) throw new InvalidDataException("ZIP 条目长度超出支持范围");
             if (diskStart != 0) throw new InvalidDataException("不支持分卷 ZIP");
+            if (uncompressed > (ulong)MaxEntryUncompressed) throw new InvalidDataException($"ZIP 条目解压后过大：{uncompressed} B（{rawNameHint(nameBytes, flags)}）");
+            totalUncompressed += uncompressed;
+            if (totalUncompressed > (ulong)MaxTotalUncompressed) throw new InvalidDataException("ZIP 解压后总大小超出上限");
+            if (uncompressed > (8UL << 20) && compressed > 0 && uncompressed > compressed * 2048UL)
+                throw new InvalidDataException("ZIP 条目压缩比异常：" + rawNameHint(nameBytes, flags));
             string rawName = (flags & 0x800) != 0 ? Encoding.UTF8.GetString(nameBytes) : Encoding.GetEncoding(437).GetString(nameBytes);
             bool isDirectory = rawName.EndsWith("/", StringComparison.Ordinal);
             _entries.Add(new PackageEntry {
@@ -157,10 +168,12 @@ public sealed class ZipPackageReader : IDisposable {
             pos = next;
         }
         if ((uint)ordinal < entriesTotal) throw new InvalidDataException("ZIP 中央目录缺少条目");
-        if (pos != directory.Length) {
-            // 一些打包器会在中央目录后附加额外数据；条目数已满足时允许，但必须不越过目录边界。
-            if (pos > directory.Length) throw new InvalidDataException("ZIP 中央目录长度异常");
-        }
+        if (pos != directory.Length) throw new InvalidDataException("ZIP 中央目录长度与条目声明不符");
+    }
+
+    private static string rawNameHint(byte[] nameBytes, int flags) {
+        try { return (flags & 0x800) != 0 ? Encoding.UTF8.GetString(nameBytes) : Encoding.GetEncoding(437).GetString(nameBytes); }
+        catch { return "?"; }
     }
 
     private static void ParseZip64Extra(byte[] directory, int start, int length, ref ulong uncompressed, ref ulong compressed, ref ulong localOffset, ref uint diskStart) {

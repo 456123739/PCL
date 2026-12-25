@@ -258,6 +258,7 @@ Public Class PageResource
             Return
         End If
         ApplyTargetToFilters(Instance)
+        TargetInstance = Nothing
         TargetName = Nothing
         StartNewSearch()
         ScrollToHome()

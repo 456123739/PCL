@@ -81,12 +81,12 @@ Public Module ModPackUpdate
     ''' <summary>用户在版本列表中选中了一个包版本：回到更新页并开始分析。</summary>
     Public Sub SubmitOnline(Project As ResourceProject, Version As ResourceVersion)
         Dim Target = OnlineTarget
-        OnlineTarget = Nothing
         If Target Is Nothing Then
             Hint("请从版本设置的「更新」页进入在线整合包选择流程。", HintType.Red)
             Return
         End If
-        If Version Is Nothing OrElse Project Is Nothing OrElse (Project.Types And ResourceTypes.ModPack) <> ResourceTypes.ModPack Then
+        If Version Is Nothing OrElse Project Is Nothing OrElse (Project.Types And ResourceTypes.ModPack) <> ResourceTypes.ModPack OrElse
+           Version.ResourceType <> ResourceTypes.ModPack Then
             Hint("没有选择有效的整合包版本！", HintType.Red)
             Return
         End If
@@ -94,6 +94,7 @@ Public Module ModPackUpdate
             Hint("该版本正在被修改，请稍后再试！", HintType.Red)
             Return
         End If
+        OnlineTarget = Nothing
         SetPending(New UpdateRequest With {.Instance = Target, .OnlineProject = Project, .OnlineVersion = Version})
         NavigateToUpdate(Target)
     End Sub
@@ -246,32 +247,6 @@ Public Module ModPackUpdate
         Next
     End Sub
 
-    ''' <summary>下载并安装的 CurseForge 地图缓存解压到 saves；解压失败时删除缓存，下次计划会重新获取。</summary>
-    Public Sub ExtractMapArchives(Session As UpdateSession, CancellationToken As CancellationToken, Progress As Action(Of Double))
-        If Session Is Nothing OrElse Session.Plan Is Nothing Then Return
-        Dim Entries = Session.Plan.Entries.Where(Function(Entry) Entry.NeedsSource AndAlso Entry.Target IsNot Nothing AndAlso Entry.Target.MapArchive AndAlso
-                                                         (Entry.Change = PCLCS.IncrementalUpdate.UpdateChange.Add OrElse Entry.Change = PCLCS.IncrementalUpdate.UpdateChange.Modify)).ToList()
-        If Entries.Count = 0 Then Return
-        Dim SavesFolder = Path.Combine(Session.Instance.PathIndie, "saves")
-        DirectoryUtils.Create(SavesFolder)
-        For Index = 0 To Entries.Count - 1
-            CancellationToken.ThrowIfCancellationRequested()
-            Dim Entry = Entries(Index)
-            Dim CachePath = Path.Combine(Session.Instance.PathIndie, Entry.RelativePath.Replace("/"c, "\"c))
-            If Not FileUtils.Exists(CachePath) Then Throw New FileNotFoundException("地图缓存不存在，请重新计算更新计划", CachePath)
-            Try
-                MapArchives.ExtractToDirectory(CachePath, SavesFolder, CancellationToken)
-            Catch ex As Exception
-                Try
-                    File.Delete(CachePath)
-                Catch
-                End Try
-                Throw New Exception("地图解压失败，已清除缓存；请点击「重新计算」后再试：" & ex.Message, ex)
-            End Try
-            Progress?.Invoke((Index + 1) / Entries.Count)
-        Next
-    End Sub
-
     ''' <summary>释放 PCL 原生压缩库到缓存目录并配置 PCLCS。仅在首次需要时执行。</summary>
     Private Sub EnsureNativeCodecs()
         SyncLock NativeLock
@@ -357,12 +332,14 @@ Public Module ModPackUpdate
         Else
             TargetPath = Folder & "/" & Version.FileName
         End If
+        Dim HashAlgorithm = If(Not String.IsNullOrEmpty(Version.Hash) AndAlso Version.Hash.Length = 32, "md5", "sha1")
         Return New CurseForgeResolvedFile With {
             .ProjectId = Reference.ProjectId,
             .FileId = Reference.FileId,
             .TargetPath = TargetPath,
             .FileName = Version.FileName,
             .Sha1 = Version.Hash,
+            .HashAlgorithm = HashAlgorithm,
             .Size = Version.Size,
             .DownloadUrls = Version.DownloadUrls,
             .Required = Reference.Required,

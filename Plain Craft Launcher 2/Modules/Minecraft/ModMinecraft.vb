@@ -887,11 +887,39 @@ ExitDataLoad:
             Return True
         End Function
         ''' <summary>
+        ''' 锁定一个实例（版本目录与实例实际内容目录）。非版本隔离实例共用内容目录，必须按内容目录互斥。
+        ''' </summary>
+        Public Shared Function TryAcquire(Worker As IWorker, Instance As McInstance) As Boolean
+            If Instance Is Nothing Then Return False
+            Dim Paths As New List(Of String) From {
+                PathUtils.ForCompare(Instance.PathVersion),
+                PathUtils.ForCompare(Instance.PathIndie)
+            }
+            Paths = Paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            Dim Locked As New List(Of String)
+            For Each Path In Paths
+                If Not LockedPaths.TryAdd(Path, Worker) Then
+                    For Each AddedPath In Locked
+                        LockedPaths.TryRemove(AddedPath, Nothing)
+                    Next
+                    Return False
+                End If
+                Locked.Add(Path)
+            Next
+            AddHandler Worker.Stopped, Sub()
+                For Each Path In Locked
+                    LockedPaths.TryRemove(Path, Nothing)
+                Next
+            End Sub
+            Return True
+        End Function
+        ''' <summary>
         ''' 检查 MC 版本是否正被锁定。
         ''' </summary>
         Public Shared Function IsLocked(Instance As McInstance) As Boolean
             If Instance Is Nothing Then Return False
-            Return LockedPaths.ContainsKey(PathUtils.ForCompare(Instance.PathVersion))
+            Return LockedPaths.ContainsKey(PathUtils.ForCompare(Instance.PathVersion)) OrElse
+                   LockedPaths.ContainsKey(PathUtils.ForCompare(Instance.PathIndie))
         End Function
     End Class
 

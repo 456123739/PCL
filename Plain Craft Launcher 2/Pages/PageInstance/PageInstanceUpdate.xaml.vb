@@ -21,10 +21,9 @@ Public Class PageInstanceUpdate
     End Class
 
     Private Sub PageInstanceUpdate_Initialized(sender As Object, e As EventArgs) Handles Me.Initialized
-        AnalyzeLoader = New LoaderTask(Of UpdateRequest, UpdateSession)("分析更新包", AddressOf AnalyzeWorker)
-        AddHandler AnalyzeLoader.OnStateChangedUi, AddressOf AnalyzeStateChanged
         BuildLoader = New LoaderTask(Of PlanBuildInput, UpdatePlan)("重新计算更新计划", AddressOf BuildWorker)
         AddHandler BuildLoader.OnStateChangedUi, AddressOf BuildStateChanged
+        AddHandler CheckInitialDelete.Change, AddressOf InitialDeleteChanged
         _loadersReady = True
         AddHandler Me.PageEnter, AddressOf PageEntered
     End Sub
@@ -40,9 +39,12 @@ Public Class PageInstanceUpdate
         If Not _loadersReady Then Return
         SyncCurrentInstance()
         ActivatePending()
-        If _request IsNot Nothing AndAlso AnalyzeLoader.State <> LoadState.Loading AndAlso _session IsNot Nothing Then
+        Dim IsAnalyzing = _request IsNot Nothing AndAlso AnalyzeLoader IsNot Nothing AndAlso AnalyzeLoader.State = LoadState.Loading
+        If _request IsNot Nothing AndAlso Not IsAnalyzing AndAlso _session IsNot Nothing Then
+            ' 页面隐藏期间本地文件可能被其他任务修改；回来时按当前文件重新比较，并保留用户策略。
             ShowPlan(False)
-        ElseIf _request Is Nothing AndAlso _session Is Nothing AndAlso AnalyzeLoader.State <> LoadState.Loading Then
+            StartPolicyRebuild()
+        ElseIf _request Is Nothing AndAlso _session Is Nothing AndAlso Not IsAnalyzing Then
             ShowIdle()
         End If
         TryDisposePendingSessions()
@@ -72,6 +74,7 @@ Public Class PageInstanceUpdate
             Message = $"{NewInstance.Name} 的整合包更新已完成。"
         Else
             Message = $"{NewInstance.Name} 的整合包更新已完成：新增 {Report.Added}，覆盖 {Report.Modified}，删除 {Report.Deleted}，跳过 {Report.Skipped}。"
+            If Report.Warnings IsNot Nothing AndAlso Report.Warnings.Count > 0 Then Message &= " " & If(Report.Warnings(0), "")
         End If
         '共享的更新页可能正在为另一个版本分析或显示计划；不要把 A 的成功提示显示到 B 上。
         If PageInstanceLeft.Instance Is Nothing OrElse Not PathUtils.IsSame(PageInstanceLeft.Instance.PathVersion, NewInstance.PathVersion) OrElse
@@ -115,12 +118,17 @@ Public Class PageInstanceUpdate
             DisposeSessionSafe(_session)
             _session = Nothing
         End If
+        If BuildLoader IsNot Nothing AndAlso BuildLoader.State = LoadState.Loading Then BuildLoader.Cancel()
         _request = Request
         PanPlan.Visibility = Visibility.Collapsed
         CardLoading.Visibility = Visibility.Visible
         LoadAnalyzing.Text = If(Request.IsOnline, "正在读取在线更新包并比较差异", "正在读取更新包并比较差异")
         HintStatus.Visibility = Visibility.Collapsed
         BtnClearSelection.Visibility = Visibility.Visible
+        If AnalyzeLoader IsNot Nothing AndAlso AnalyzeLoader.State = LoadState.Loading Then AnalyzeLoader.Cancel()
+        AnalyzeLoader = New LoaderTask(Of UpdateRequest, UpdateSession)("分析更新包", AddressOf AnalyzeWorker)
+        AddHandler AnalyzeLoader.OnStateChangedUi, AddressOf AnalyzeStateChanged
+        LoadAnalyzing.State = AnalyzeLoader
         AnalyzeLoader.Start(Request, IsForceRestart:=True)
     End Sub
 
@@ -143,6 +151,10 @@ Public Class PageInstanceUpdate
 
     Private Sub AnalyzeStateChanged(Loader As LoaderBase, NewState As LoadState, OldState As LoadState)
         Dim Task = CType(Loader, LoaderTask(Of UpdateRequest, UpdateSession))
+        If Loader IsNot AnalyzeLoader Then
+            If NewState = LoadState.Finished Then Task.Output?.Dispose()
+            Return
+        End If
         Select Case NewState
             Case LoadState.Loading
                 If Task.Input Is _request Then
@@ -196,11 +208,13 @@ Public Class PageInstanceUpdate
                     BtnApply.IsEnabled = False
                 End If
             Case LoadState.Finished
-                If IsCurrent AndAlso Task.Output IsNot Nothing Then
+                If IsCurrent AndAlso Task.Output IsNot Nothing AndAlso Not _rebuildRequested Then
                     _session.Plan = Task.Output
                     _session.Policies = Task.Output.Policies
                     ShowPlan(False)
-                    LabPlanStatus.Text = "已按当前策略重新计算完成。"
+                    If Task.Output.CanApply AndAlso (Task.Output.AddCount + Task.Output.ModifyCount + Task.Output.DeleteCount) > 0 Then
+                        LabPlanStatus.Text = "已按当前策略重新计算完成。"
+                    End If
                 End If
             Case LoadState.Failed
                 If IsCurrent Then
@@ -209,7 +223,7 @@ Public Class PageInstanceUpdate
                 End If
             Case LoadState.Canceled
         End Select
-        If _rebuildRequested AndAlso IsCurrent AndAlso _session IsNot Nothing AndAlso NewState <> LoadState.Loading Then
+        If _rebuildRequested AndAlso _session IsNot Nothing AndAlso NewState <> LoadState.Loading Then
             _rebuildRequested = False
             StartPolicyRebuild()
         End If
@@ -273,9 +287,10 @@ Public Class PageInstanceUpdate
 
     Public Sub Refresh() Implements IRefreshable.Refresh
         SyncCurrentInstance()
-        If _request IsNot Nothing Then
+        If _request IsNot Nothing AndAlso _session Is Nothing Then
             StartAnalysis(_request)
         ElseIf _session IsNot Nothing Then
+            ' 刷新重新比较当前文件，但保留用户调整过的策略；只有“重新分析更新包”才回到默认策略。
             StartPolicyRebuild()
         Else
             ShowIdle()
@@ -341,10 +356,15 @@ Public Class PageInstanceUpdate
         HintSignature.Visibility = Visibility.Visible
 
         Dim CurrentVersion = If(Instance.Version Is Nothing, "", Instance.Version.VanillaName)
-        If Not String.IsNullOrEmpty(Info.GameVersion) AndAlso Not String.IsNullOrEmpty(CurrentVersion) AndAlso
-           Not String.Equals(Info.GameVersion, "Unknown", StringComparison.OrdinalIgnoreCase) AndAlso
-           Not String.Equals(Info.GameVersion, CurrentVersion, StringComparison.OrdinalIgnoreCase) Then
-            HintVersion.Text = $"更新包面向 Minecraft {Info.GameVersion} {Info.Loader}，当前实例为 {CurrentVersion}。本功能只更新文件，不会切换游戏本体或加载器。"
+        Dim GameMismatch = Not String.IsNullOrEmpty(Info.GameVersion) AndAlso Not String.IsNullOrEmpty(CurrentVersion) AndAlso
+                           Not String.Equals(Info.GameVersion, "Unknown", StringComparison.OrdinalIgnoreCase) AndAlso
+                           Not String.Equals(Info.GameVersion, CurrentVersion, StringComparison.OrdinalIgnoreCase)
+        Dim LoaderWarningText = LoaderMismatchText(Plan, Instance)
+        If GameMismatch OrElse Not String.IsNullOrEmpty(LoaderWarningText) Then
+            Dim Parts As New List(Of String)
+            If GameMismatch Then Parts.Add($"更新包面向 Minecraft {Info.GameVersion}")
+            If Not String.IsNullOrEmpty(LoaderWarningText) Then Parts.Add(LoaderWarningText)
+            HintVersion.Text = String.Join("；", Parts) & "。本功能只更新文件，不会切换游戏本体或加载器。"
             HintVersion.Visibility = Visibility.Visible
         Else
             HintVersion.Visibility = Visibility.Collapsed
@@ -380,7 +400,7 @@ Public Class PageInstanceUpdate
         Next
         If Plan.Warnings.Count > ShownWarnings Then
             PanPlanWarnings.Children.Add(New MyHint With {
-                .Text = $"另有 {Plan.Warnings.Count - ShownWarnings} 条提示，已在日志中记录。",
+                .Text = $"另有 {Plan.Warnings.Count - ShownWarnings} 条提示未在页面展开。",
                 .Theme = MyHint.Themes.Yellow,
                 .HasBorder = True,
                 .Margin = New Thickness(0, 4, 0, 0)
@@ -420,6 +440,10 @@ Public Class PageInstanceUpdate
         CardDetails.Visibility = Visibility.Visible
 
         BuildPolicyRows(Plan)
+        _updatingPolicyUi = True
+        CheckInitialDelete.Visibility = If(Plan.HasPreviousManifest, Visibility.Collapsed, Visibility.Visible)
+        CheckInitialDelete.Checked = Plan.Policies.AllowInitialDelete
+        _updatingPolicyUi = False
         If Plan.Policies.PathStrategies.Count > 0 Then
             HintPathStrategies.Text = $"另有 {Plan.Policies.PathStrategies.Count} 条逐文件/子目录策略（例如 options.txt 保留键位）优先于目录策略应用，不在此逐条显示。"
             HintPathStrategies.Visibility = Visibility.Visible
@@ -499,6 +523,50 @@ Public Class PageInstanceUpdate
         _updatingPolicyUi = False
     End Sub
 
+    Private Sub InitialDeleteChanged(Sender As Object, ByUser As Boolean)
+        If _updatingPolicyUi OrElse Not ByUser OrElse _session Is Nothing Then Return
+        _session.Policies.AllowInitialDelete = CheckInitialDelete.Checked
+        StartPolicyRebuild()
+    End Sub
+
+    Private Function PackageLoaderKind(Info As UpdatePackageInfo) As String
+        Dim Raw = If(Info Is Nothing OrElse Info.Loader Is Nothing, "", Info.Loader.ToLowerInvariant())
+        If Raw.Contains("neoforge") Then Return "NeoForge"
+        If Raw.Contains("fabric") Then Return "Fabric"
+        If Raw.Contains("quilt") Then Return "Quilt"
+        If Raw.Contains("forge") Then Return "Forge"
+        If Raw.Contains("liteloader") Then Return "LiteLoader"
+        Return ""
+    End Function
+
+    Private Function InstanceLoaderText(Instance As McInstance) As String
+        If Instance Is Nothing OrElse Instance.Version Is Nothing Then Return "未知"
+        Dim Flags = Instance.Version.ModLoaders
+        Dim Names As New List(Of String)
+        If Flags.HasFlagF(ModLoaders.Forge) Then Names.Add("Forge")
+        If Flags.HasFlagF(ModLoaders.NeoForge) Then Names.Add("NeoForge")
+        If Flags.HasFlagF(ModLoaders.Fabric) Then Names.Add("Fabric")
+        If Flags.HasFlagF(ModLoaders.LiteLoader) Then Names.Add("LiteLoader")
+        Return If(Names.Count = 0, "原版（无加载器）", String.Join(" + ", Names))
+    End Function
+
+    Private Function LoaderMismatchText(Plan As UpdatePlan, Instance As McInstance) As String
+        If Plan Is Nothing OrElse Plan.Package Is Nothing OrElse Instance Is Nothing OrElse Instance.Version Is Nothing Then Return ""
+        Dim Kind = PackageLoaderKind(Plan.Package)
+        If String.IsNullOrEmpty(Kind) Then Return ""
+        Dim Flags = Instance.Version.ModLoaders
+        Dim Matches As Boolean
+        Select Case Kind
+            Case "Forge" : Matches = Flags.HasFlagF(ModLoaders.Forge)
+            Case "NeoForge" : Matches = Flags.HasFlagF(ModLoaders.NeoForge)
+            Case "Fabric" : Matches = Flags.HasFlagF(ModLoaders.Fabric)
+            Case "LiteLoader" : Matches = Flags.HasFlagF(ModLoaders.LiteLoader)
+            Case Else : Matches = False
+        End Select
+        If Matches Then Return ""
+        Return $"更新包需要 {Kind} 加载器，当前实例为 {InstanceLoaderText(Instance)}"
+    End Function
+
     Private Function GroupSortOrder(Group As String) As Integer
         Select Case Group.ToLowerInvariant()
             Case "mods" : Return 0
@@ -561,6 +629,7 @@ Public Class PageInstanceUpdate
         For Each Pair In Source.PathStrategies
             Result.PathStrategies(Pair.Key) = Pair.Value
         Next
+        Result.AllowInitialDelete = Source.AllowInitialDelete
         Return Result
     End Function
 
@@ -623,8 +692,16 @@ Public Class PageInstanceUpdate
             Message.AppendLine("该版本未开启版本隔离，本次更新将修改共享游戏目录，可能影响其他版本。")
         End If
         If Not Plan.HasPreviousManifest AndAlso Plan.DeleteCount > 0 Then
-            Message.AppendLine("首次更新没有旧版本清单，完全匹配目录中被新包遗漏的本地文件也会被删除。")
+            Message.AppendLine("首次更新没有旧版本清单，且已允许「完全匹配」删除本地未管理文件；请确认没有需要保留的自装 Mod/资源包。")
         End If
+        Dim CurrentVersion = If(Session.Instance.Version Is Nothing, "", Session.Instance.Version.VanillaName)
+        Dim PackageVersion = If(Plan.Package Is Nothing, "", Plan.Package.GameVersion)
+        If Not String.IsNullOrEmpty(CurrentVersion) AndAlso Not String.IsNullOrEmpty(PackageVersion) AndAlso Not String.Equals(CurrentVersion, "Unknown", StringComparison.OrdinalIgnoreCase) AndAlso
+           Not String.Equals(CurrentVersion, PackageVersion, StringComparison.OrdinalIgnoreCase) Then
+            Message.AppendLine($"更新包面向 Minecraft {PackageVersion}，当前实例为 {CurrentVersion}；不会切换游戏版本。")
+        End If
+        Dim LoaderWarning = LoaderMismatchText(Plan, Session.Instance)
+        If Not String.IsNullOrEmpty(LoaderWarning) Then Message.AppendLine(LoaderWarning & "；更新后 Mod 可能无法加载。")
         Message.AppendLine("应用前会再次校验签名、哈希与下载内容；写入前会备份，失败会自动回滚。")
         If MyMsgBox(Message.ToString(), "确认应用更新", "更新", "取消", IsWarn:=True) = 2 Then Return
 
@@ -656,14 +733,7 @@ Public Class PageInstanceUpdate
                 Session.LastReport = Report
                 Task.Output = Report
             End Sub) With {.ProgressWeight = 2.0})
-        Dim HasMaps = Plan.Entries.Any(Function(Entry) Entry.NeedsSource AndAlso Entry.Target IsNot Nothing AndAlso Entry.Target.MapArchive AndAlso
-                                                    (Entry.Change = PCLCS.IncrementalUpdate.UpdateChange.Add OrElse Entry.Change = PCLCS.IncrementalUpdate.UpdateChange.Modify))
-        If HasMaps Then
-            Loaders.Add(New LoaderTask(Of Integer, Integer)("展开地图文件",
-                Sub(Task As LoaderTask(Of Integer, Integer))
-                    ModPackUpdate.ExtractMapArchives(Session, Task.CreateCancellationToken(), Sub(P) Task.Progress = P)
-                End Sub) With {.ProgressWeight = 0.3})
-        End If
+
 
         Dim Loader As New LoaderCombo(Of String)(Session.Instance.Name & " 整合包更新", Loaders) With {
             .OnStateChanged =
@@ -692,7 +762,7 @@ Public Class PageInstanceUpdate
         }
 
         Dim Worker As New RedoableWorker(Sub() Loader.WaitForExit(Session.Instance.PathVersion))
-        If Not McInstanceLock.TryAcquire(Worker, Session.Instance.PathVersion) Then
+        If Not McInstanceLock.TryAcquire(Worker, Session.Instance) Then
             Hint("该版本正在被其他任务占用，无法开始更新！", HintType.Red)
             Return
         End If

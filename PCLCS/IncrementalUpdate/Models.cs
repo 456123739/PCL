@@ -142,6 +142,10 @@ public sealed class UpdatePackageInfo {
     public string SourceFileName { get; set; } = "";
     public string PackageSha256 { get; set; } = "";
     public string PackageSha1 { get; set; } = "";
+    /// <summary>平台记录的整包哈希与算法；Range 模式下可能未实际校验。</summary>
+    public string ExpectedPackageHash { get; set; } = "";
+    public string ExpectedPackageHashAlgorithm { get; set; } = "";
+    public bool PackageHashVerified { get; set; }
     public long PackageSize { get; set; }
     public string Name { get; set; } = "";
     public string GameVersion { get; set; } = "";
@@ -175,6 +179,8 @@ public sealed class PolicyGroup {
 public sealed class UpdatePolicySet {
     public Dictionary<string, PolicyGroup> Groups { get; set; } = new();
     public Dictionary<string, string> PathStrategies { get; set; } = new();
+    /// <summary>首次更新没有旧清单时，是否允许“完全匹配”删除本地未管理文件。默认关闭以防误删。</summary>
+    public bool AllowInitialDelete { get; set; }
 
     public PolicyGroup GetGroup(string key) {
         return Groups.TryGetValue(key, out PolicyGroup group) ? group : null;
@@ -195,6 +201,8 @@ public sealed class CurseForgeResolvedFile {
     public string TargetPath { get; set; } = "";
     public string FileName { get; set; } = "";
     public string Sha1 { get; set; } = "";
+    /// <summary>Sha1 字段实际使用的算法；CurseForge 旧文件可能只有 MD5。</summary>
+    public string HashAlgorithm { get; set; } = "sha1";
     public long Size { get; set; } = -1;
     public List<string> DownloadUrls { get; set; } = new();
     public bool Required { get; set; } = true;
@@ -216,6 +224,8 @@ public sealed class PlanEntry {
     public string ExpectedAlgorithm { get; set; }
     public string ExpectedHash { get; set; }
     public long ExpectedSize { get; set; } = -1;
+    /// <summary>计划生成时本地文件的 SHA1；应用前复核本地未被修改。</summary>
+    public string LocalSha1 { get; set; }
     public bool NeedsSource { get; set; }
     public bool UserModified { get; set; }
     public bool DeletionAllowed { get; set; }
@@ -273,4 +283,5 @@ public sealed class ApplyReport {
     public int Skipped { get; set; }
     public bool RolledBack { get; set; }
     public string Message { get; set; } = "";
+    public List<string> Warnings { get; set; } = new();
 }

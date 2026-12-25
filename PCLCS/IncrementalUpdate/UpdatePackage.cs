@@ -80,13 +80,31 @@ public sealed class UpdatePackage : IDisposable {
             }
             UpdatePackage package = OpenSource(source, true, urls != null && urls.Count > 0 ? urls[0] : "", name, resolver);
             package.Info.PackageSize = source.Length;
-            package.Info.PackageSha1 = string.IsNullOrEmpty(expectedSha1) ? source.ComputedSha1 : expectedSha1;
+            if (!string.IsNullOrEmpty(expectedSha1)) {
+                package.Info.ExpectedPackageHash = expectedSha1;
+                package.Info.ExpectedPackageHashAlgorithm = ExpectedHashAlgorithm(expectedSha1);
+            }
+            package.Info.PackageHashVerified = source.UsedFullDownload && !string.IsNullOrEmpty(expectedSha1);
+            package.Info.PackageSha1 = source.UsedFullDownload
+                ? (string.IsNullOrEmpty(expectedSha1) ? source.ComputedSha1 : (expectedSha1.Length == 40 ? expectedSha1 : source.ComputedSha1))
+                : "";
             if (source.UsedFullDownload) package.Info.Warnings.Add("更新包服务器不支持分段读取，已下载完整更新包后再比较。");
+            else if (!string.IsNullOrEmpty(expectedSha1))
+                package.Info.Warnings.Add("在线更新包通过 HTTP Range 分段读取，未校验平台记录的整包哈希；只校验包内声明的文件哈希与签名，请确认来源可信。");
             return package;
         } catch {
             source.Dispose();
             throw;
         }
+    }
+
+    private static string ExpectedHashAlgorithm(string hash) {
+        int length = (hash ?? "").Trim().Length;
+        if (length == 32) return "md5";
+        if (length == 40) return "sha1";
+        if (length == 64) return "sha256";
+        if (length == 128) return "sha512";
+        throw new InvalidDataException("更新包平台哈希长度不受支持：" + length);
     }
 
     private static UpdatePackage OpenSource(IRandomAccessSource source, bool remote, string path, string name, CurseForgeFileResolver resolver) {
@@ -403,12 +421,17 @@ public sealed class UpdatePackage : IDisposable {
                     Source = UpdateSourceKind.Download,
                     FileName = file.FileName,
                     DisplayName = file.FileName,
-                    Sha1 = file.Sha1,
                     Size = file.Size > 0 ? file.Size : -1,
                     Optional = !reference.Required,
                     DownloadUrls = new List<string>(file.DownloadUrls),
                     MapArchive = file.MapArchive
                 };
+                if (string.Equals(file.HashAlgorithm, "md5", StringComparison.OrdinalIgnoreCase)) {
+                    target.HashAlgorithm = "md5";
+                    target.HashValue = file.Sha1;
+                } else {
+                    target.Sha1 = file.Sha1;
+                }
                 if (map.ContainsKey(path)) {
                     AddWarning("CurseForge 清单映射到重复路径，保留前一个：" + path);
                     continue;

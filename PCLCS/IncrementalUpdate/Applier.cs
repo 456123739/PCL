@@ -18,6 +18,10 @@ public sealed class UpdateJournalOperation {
     public bool OriginalExisted { get; set; }
     public string State { get; set; } = "Pending";
     public string BackupRelative { get; set; } = "";
+    /// <summary>MapExtract：地图缓存（相对实例）与压缩包内条目名。</summary>
+    public string ArchiveSource { get; set; } = "";
+    public string ArchiveEntryName { get; set; } = "";
+    public long LogicalSize { get; set; }
     /// <summary>Pending / BackupReady / Installing / Installed / Deleting / Deleted / Restoring / Restored</summary>
 }
 
@@ -45,10 +49,12 @@ public static class UpdateApplier {
         if (plan == null) throw new ArgumentNullException(nameof(plan));
         if (!plan.CanApply) throw new InvalidOperationException("更新计划包含错误：" + string.Join("；", plan.Errors.Take(3)));
         string root = Path.GetFullPath(plan.InstanceRoot);
-        EnsureSafeUpdateDirectory(root);
+        using UpdateProcessLock processLock = UpdateProcessLock.Acquire(root);
+        using ArchivePool archives = new();
+        List<string> recoveryWarnings = UpdateApplier.Recover(root).ToList();
         UpdateStager.VerifyStaged(plan, cancellation);
-        EnsureFreeSpace(plan, root);
-        List<UpdateJournalOperation> operations = BuildOperations(plan, root);
+        List<UpdateJournalOperation> operations = BuildOperations(plan, root, archives);
+        EnsureFreeSpace(plan, root, operations);
         string session = Guid.NewGuid().ToString("N");
         string workDir = Path.Combine(root, UpdateDirectory, "work", session);
         EnsureSafePathUnder(root, Path.Combine(UpdateDirectory, "work", session), true);
@@ -68,7 +74,7 @@ public static class UpdateApplier {
             int index = 0;
             foreach (UpdateJournalOperation op in operations) {
                 cancellation.ThrowIfCancellationRequested();
-                ExecuteOperation(op, plan, root, workDir, journalPath, journal, progress, operations.Count, index);
+                ExecuteOperation(op, plan, root, workDir, journalPath, journal, archives, progress, operations.Count, index);
                 index++;
                 cancellation.ThrowIfCancellationRequested();
             }
@@ -85,6 +91,7 @@ public static class UpdateApplier {
             InstallManifest(root, journal.ManifestTemp);
             journal.Phase = "committed";
             SaveJournal(journalPath, journal);
+            archives.Dispose();
             progress?.Invoke(1.0);
             CleanupWorkDirectory(root, workDir);
             try { if (!string.IsNullOrEmpty(journal.StageDirectory)) SafeDeleteDirectory(root, journal.StageDirectory, "stage"); } catch { }
@@ -93,7 +100,8 @@ public static class UpdateApplier {
                 Modified = plan.ModifyCount,
                 Deleted = plan.DeleteCount,
                 Skipped = plan.SkipCount,
-                Message = "更新完成"
+                Message = "更新完成",
+                Warnings = recoveryWarnings
             };
         } catch (OperationCanceledException) {
             RollbackOrThrow(root, workDir, journal, journalPath);
@@ -108,21 +116,27 @@ public static class UpdateApplier {
         }
     }
 
-    private static List<UpdateJournalOperation> BuildOperations(UpdatePlan plan, string root) {
+    private static List<UpdateJournalOperation> BuildOperations(UpdatePlan plan, string root, ArchivePool archives) {
         List<UpdateJournalOperation> operations = new();
+        HashSet<string> seenTargets = new(StringComparer.OrdinalIgnoreCase);
         foreach (PlanEntry entry in plan.Entries) {
             if (entry.Change == UpdateChange.Delete) {
                 string full = PathSafety.CombineWithin(root, entry.RelativePath);
                 if (!File.Exists(full)) continue;
+                VerifyLocalSnapshot(entry, full);
+                if (!seenTargets.Add(entry.RelativePath)) throw new IOException("更新目标重复：" + entry.RelativePath);
                 operations.Add(new UpdateJournalOperation {
                     RelativePath = entry.RelativePath,
                     Kind = "Delete",
                     OriginalExisted = true
                 });
             } else if (entry.NeedsSource && (entry.Change == UpdateChange.Add || entry.Change == UpdateChange.Modify)) {
-                bool exists = File.Exists(PathSafety.CombineWithin(root, entry.RelativePath));
+                string full = PathSafety.CombineWithin(root, entry.RelativePath);
+                bool exists = File.Exists(full);
                 if (entry.Change == UpdateChange.Add && exists) throw new IOException("目标文件在计划后出现，已中止：" + entry.RelativePath);
                 if (entry.Change == UpdateChange.Modify && !exists) throw new IOException("目标文件在计划后消失，已中止：" + entry.RelativePath);
+                if (exists) VerifyLocalSnapshot(entry, full);
+                if (!seenTargets.Add(entry.RelativePath)) throw new IOException("更新目标重复：" + entry.RelativePath);
                 operations.Add(new UpdateJournalOperation {
                     RelativePath = entry.RelativePath,
                     Kind = entry.Strategy == UpdateStrategy.MergeKeys ? "MergeKeys" : (entry.Change == UpdateChange.Add ? "Add" : "Modify"),
@@ -130,11 +144,34 @@ public static class UpdateApplier {
                 });
             }
         }
+        // 地图压缩包属于同一事务：先枚举出解压目标，随后逐文件备份并应用到 saves。
+        foreach (PlanEntry entry in plan.Entries) {
+            if (!entry.NeedsSource || entry.Target == null || !entry.Target.MapArchive) continue;
+            if (entry.Change != UpdateChange.Add && entry.Change != UpdateChange.Modify) continue;
+            ZipPackageReader zip = archives.Get(plan, entry.RelativePath);
+            foreach (PackageEntry archiveEntry in zip.Entries) {
+                if (archiveEntry.IsDirectory) continue;
+                string relative = PathSafety.NormalizeRelative(archiveEntry.RawName);
+                string extractRelative = "saves/" + relative;
+                if (!seenTargets.Add(extractRelative)) throw new IOException("地图条目与更新目标冲突或重复：" + extractRelative);
+                string full = PathSafety.CombineWithin(root, extractRelative);
+                PathSafety.EnsureNoReparsePoint(root, extractRelative);
+                if (Directory.Exists(full)) throw new IOException("地图解压目标是目录：" + extractRelative);
+                operations.Add(new UpdateJournalOperation {
+                    RelativePath = extractRelative,
+                    Kind = "MapExtract",
+                    OriginalExisted = File.Exists(full),
+                    ArchiveSource = entry.RelativePath,
+                    ArchiveEntryName = archiveEntry.RawName,
+                    LogicalSize = archiveEntry.LogicalSize
+                });
+            }
+        }
         return operations;
     }
 
     private static void ExecuteOperation(UpdateJournalOperation op, UpdatePlan plan, string root, string workDir,
-            string journalPath, UpdateJournal journal, Action<double> progress, int total, int index) {
+            string journalPath, UpdateJournal journal, ArchivePool archives, Action<double> progress, int total, int index) {
         string target = PathSafety.CombineWithin(root, op.RelativePath);
         PathSafety.EnsureNoReparsePoint(root, op.RelativePath);
         if (Directory.Exists(target)) throw new IOException("目标是目录：" + op.RelativePath);
@@ -166,6 +203,10 @@ public static class UpdateApplier {
             return;
         }
 
+        if (op.Kind == "MapExtract") {
+            ExecuteMapExtract(op, plan, root, archives, journalPath, journal, progress, total, index);
+            return;
+        }
         PlanEntry planEntry = plan.Entries.FirstOrDefault(e => e.RelativePath.Equals(op.RelativePath, StringComparison.OrdinalIgnoreCase) && e.NeedsSource);
         if (planEntry == null) throw new InvalidOperationException("找不到计划操作：" + op.RelativePath);
         PathSafety.EnsureNoReparsePoint(plan.StageDirectory, op.RelativePath);
@@ -207,6 +248,36 @@ public static class UpdateApplier {
                     throw new InvalidDataException("保留键位校验失败：" + pair.Key);
             }
         }
+        op.State = "Installed";
+        SaveJournal(journalPath, journal);
+        Report(progress, total, index + 1);
+    }
+
+    private static void ExecuteMapExtract(UpdateJournalOperation op, UpdatePlan plan, string root, ArchivePool archives,
+            string journalPath, UpdateJournal journal, Action<double> progress, int total, int index) {
+        if (string.IsNullOrEmpty(op.ArchiveSource)) throw new InvalidDataException("地图提取操作缺少压缩包来源：" + op.RelativePath);
+        string target = PathSafety.CombineWithin(root, op.RelativePath);
+        string temporary = target + ".pcl_new";
+        if (File.Exists(temporary)) File.Delete(temporary);
+        if (Directory.Exists(temporary)) throw new IOException("临时目标被目录占用：" + temporary);
+        string parent = Path.GetDirectoryName(target);
+        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+        ZipPackageReader zip = archives.Get(plan, op.ArchiveSource);
+        PackageEntry archiveEntry = zip.Entries.FirstOrDefault(e => !e.IsDirectory && e.RawName == op.ArchiveEntryName);
+        if (archiveEntry == null) throw new InvalidDataException("地图压缩包中找不到条目：" + op.ArchiveEntryName);
+        using (Stream input = zip.OpenLogical(archiveEntry))
+        using (FileStream output = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.SequentialScan)) {
+            input.CopyTo(output, 1 << 20);
+            output.Flush(true);
+        }
+        if (new FileInfo(temporary).Length != archiveEntry.LogicalSize)
+            throw new InvalidDataException("地图条目解压大小不符：" + op.RelativePath);
+        if (UpdateHashing.Crc32File(temporary) != archiveEntry.Crc32)
+            throw new InvalidDataException("地图条目 CRC 校验失败：" + op.RelativePath);
+        op.State = "Installing";
+        SaveJournal(journalPath, journal);
+        if (File.Exists(target)) File.Replace(temporary, target, null, true);
+        else File.Move(temporary, target);
         op.State = "Installed";
         SaveJournal(journalPath, journal);
         Report(progress, total, index + 1);
@@ -288,7 +359,7 @@ public static class UpdateApplier {
         }
     }
 
-    private static void EnsureSafeUpdateDirectory(string root) {
+    internal static void EnsureSafeUpdateDirectory(string root) {
         string updateDir = Path.Combine(root, UpdateDirectory);
         if (File.Exists(updateDir)) throw new IOException(".pcl-update 被文件占用");
         if (Directory.Exists(updateDir) && (File.GetAttributes(updateDir) & FileAttributes.ReparsePoint) != 0)
@@ -304,13 +375,26 @@ public static class UpdateApplier {
         if (Directory.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) throw new IOException("路径是符号链接：" + full);
     }
 
-    private static void EnsureFreeSpace(UpdatePlan plan, string root) {
+    private static void VerifyLocalSnapshot(PlanEntry entry, string full) {
+        if (string.IsNullOrEmpty(entry.LocalSha1)) return;
+        string actual = UpdateHashing.ComputeFileHash(full, "sha1");
+        if (!UpdateHashing.EqualsHex(actual, entry.LocalSha1))
+            throw new IOException("本地文件在计划生成后发生变化，请重新计算更新计划：" + entry.RelativePath);
+    }
+
+    private static void EnsureFreeSpace(UpdatePlan plan, string root, List<UpdateJournalOperation> operations) {
         long required = plan.WriteBytes;
         foreach (PlanEntry entry in plan.Entries) {
             if (entry.Change == UpdateChange.Modify || entry.Change == UpdateChange.Delete) {
                 string full = PathSafety.CombineWithin(root, entry.RelativePath);
                 if (File.Exists(full)) required += new FileInfo(full).Length;
             }
+        }
+        foreach (UpdateJournalOperation op in operations) {
+            if (op.Kind != "MapExtract") continue;
+            required += Math.Max(0, op.LogicalSize);
+            string full = PathSafety.CombineWithin(root, op.RelativePath);
+            if (File.Exists(full)) required += new FileInfo(full).Length;
         }
         required += 16L << 20;
         try {
@@ -530,4 +614,32 @@ public static class UpdateApplier {
     private static void SafeDeleteDirectory(string root, string stageDirectory) {
         CleanupJournalStage(root, stageDirectory);
     }
+    private sealed class ArchivePool : IDisposable {
+        private readonly Dictionary<string, Archive> _items = new(StringComparer.OrdinalIgnoreCase);
+        public ZipPackageReader Get(UpdatePlan plan, string relative) {
+            PathSafety.EnsureNoReparsePoint(plan.StageDirectory, relative);
+            string path = PathSafety.CombineWithin(plan.StageDirectory, relative);
+            if (!File.Exists(path)) throw new FileNotFoundException("地图暂存文件不存在：" + relative, path);
+            if (!_items.TryGetValue(path, out Archive item)) {
+                FileRandomAccessSource source = new(path);
+                try {
+                    item = new Archive { Source = source, Zip = new ZipPackageReader(source, ownsSource: false) };
+                } catch {
+                    source.Dispose();
+                    throw;
+                }
+                _items[path] = item;
+            }
+            return item.Zip;
+        }
+        public void Dispose() {
+            foreach (Archive item in _items.Values) {
+                try { item.Zip.Dispose(); } catch { }
+                try { item.Source.Dispose(); } catch { }
+            }
+            _items.Clear();
+        }
+        private sealed class Archive { public FileRandomAccessSource Source; public ZipPackageReader Zip; }
+    }
+
 }

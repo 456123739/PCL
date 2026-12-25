@@ -337,14 +337,14 @@ GroupDone:
     '整合包安装
     Public Sub Install_Click(sender As MyListItem, e As EventArgs)
         Try
-            If ModPackUpdate.OnlineTarget IsNot Nothing AndAlso (Project.Types And ResourceTypes.ModPack) = ResourceTypes.ModPack Then
-                Dim OnlineFile As ResourceVersion = sender.Tag
-                ModPackUpdate.SubmitOnline(Project, OnlineFile)
+            Dim File As ResourceVersion = sender.Tag
+            If ModPackUpdate.OnlineTarget IsNot Nothing AndAlso (Project.Types And ResourceTypes.ModPack) = ResourceTypes.ModPack AndAlso
+               File IsNot Nothing AndAlso File.ResourceType = ResourceTypes.ModPack Then
+                ModPackUpdate.SubmitOnline(Project, File)
                 Return
             End If
 
             '获取基本信息
-            Dim File As ResourceVersion = sender.Tag
             Dim LoaderName As String = $"{Project.Platform} 整合包下载：{Project.TranslatedName} "
 
             '获取版本名

@@ -18,6 +18,25 @@ string Fixture(string name) => Path.Combine(fixtures, name);
 Check(UpdateHashing.Hex(Blake2b128.Compute(Array.Empty<byte>())) == "cae66941d9efbd404e4d88758ea67670", "blake2b empty");
 Check(UpdateHashing.Hex(Blake2b128.Compute(Encoding.UTF8.GetBytes("AAA"))) == "cd412d3cbcbec6c25a825f8d8c33ec62", "blake2b AAA");
 Check(H("") == "da39a3ee5e6b4b0d3255bfef95601890afd80709", "sha1 empty");
+foreach (var (length, expected) in new[] {
+    (127, "2e1c55f3b67cd9bec47c0bc6fc7f22f4"), (128, "9a1656851f7c741c8758868e53e82acb"),
+    (129, "c47902f20a439ade21136a7f4f1d4cca"), (255, "0ed23e599174fb08c19b99c6cdb325df"),
+    (256, "b786bd29617274d8a015f30499a98553"), (257, "f02e1d4a9576b94496ac2503d66e38df"),
+    (300, "10a337673c5b01f206a5c2395161960e"), (1024, "1e2627260ae965563c86287d76d66a5c"),
+    (1048576, "47e40875a7b6de495faac61e35fc56d2")
+}) {
+    byte[] data = new byte[length];
+    for (int i = 0; i < data.Length; i++) data[i] = (byte)((i * 17 + 3) % 256);
+    Check(UpdateHashing.Hex(Blake2b128.Compute(data)) == expected, "blake2b vector " + length);
+}
+// Streaming must produce the same hash as one-shot.
+{
+    byte[] data = new byte[1048576];
+    for (int i = 0; i < data.Length; i++) data[i] = (byte)((i * 17 + 3) % 256);
+    using Blake2b128 streamHasher = new();
+    for (int offset = 0; offset < data.Length; offset += 7777) streamHasher.Update(data, offset, Math.Min(7777, data.Length - offset));
+    Check(UpdateHashing.Hex(streamHasher.Finish()) == "47e40875a7b6de495faac61e35fc56d2", "blake2b streaming split blocks");
+}
 
 // zlib native compatibility
 foreach (var (name, window) in new[] { ("raw", -15), ("wrapped", 15), ("gzip", 31) }) {
@@ -78,6 +97,17 @@ try {
     Check(bad.SignatureVerified == false, "tampered signature state false");
 } finally { Clean(tamperRoot); }
 
+// v1 content tampering that keeps the central-directory CRC must be detected by re-reading content.
+string v1ContentRoot = NewRoot();
+try {
+    using UpdatePackage badV1Content = UpdatePackage.OpenLocal(Fixture("eapack_v1_content_tampered.zip"));
+    UpdatePlan badV1Plan = UpdatePlanner.Build(badV1Content, v1ContentRoot, "TestInstance");
+    bool failed = false;
+    try { UpdateStager.VerifyAndStage(badV1Content, badV1Plan); } catch (InvalidDataException) { failed = true; }
+    Check(failed, "v1 content tampering with unchanged CRC rejected");
+    Check(badV1Content.SignatureVerified == false, "v1 content tampering marks signature false");
+} finally { Clean(v1ContentRoot); }
+
 // MRPACK: local same-hash file is not queued for download; missing/changed files are.
 string mrRoot = NewRoot();
 try {
@@ -126,6 +156,10 @@ try {
     File.WriteAllText(Path.Combine(planRoot, "TestInstance.json"), "{\"local\":true}");
     using UpdatePackage package = UpdatePackage.OpenLocal(Fixture("eapack_plan.zip"));
     UpdatePolicySet policies = UpdatePlanner.CreateDefaultPolicies(package);
+    UpdatePlan safePlan = UpdatePlanner.Build(package, planRoot, "TestInstance", policies);
+    Check(!safePlan.Entries.Any(e => e.Change == UpdateChange.Delete), "first update without manifest preserves local extras by default");
+    Check(File.Exists(Path.Combine(planRoot, "mods", "user.jar")), "safe first plan writes nothing");
+    policies.AllowInitialDelete = true;
     UpdatePlan plan = UpdatePlanner.Build(package, planRoot, "TestInstance", policies);
     Check(plan.Errors.Count == 0, "plan no errors");
     Check(plan.Entries.Any(e => e.RelativePath == "mods/new.jar" && e.Change == UpdateChange.Add), "plan new jar add");
@@ -163,6 +197,7 @@ try {
     UpdatePlan plan2 = UpdatePlanner.Build(package, planRoot, "TestInstance", policies);
     Check(plan2.HasPreviousManifest, "plan2 has previous manifest");
     Check(plan2.Entries.All(e => !(e.Change == UpdateChange.Delete && e.RelativePath == "mods/user2.jar")), "plan2 preserves unmanaged user jar");
+    Check(plan2.Entries.Any(e => e.RelativePath == "options.txt" && e.Change == UpdateChange.Unchanged && !e.NeedsSource), "already merged options.txt is unchanged on next plan");
 }
 finally { Clean(planRoot); }
 
@@ -348,7 +383,7 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
 }
 
 
-// CurseForge maps use a small cache group and extract safely into saves.
+// CurseForge maps use a small cache group and are extracted into saves inside the same transaction.
 {
     string mapRoot = NewRoot();
     try {
@@ -365,25 +400,159 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
 
     string extractRoot = NewRoot();
     try {
-        string archive = Path.Combine(extractRoot, "map.pclmap");
-        using (FileStream fs = File.Create(archive))
+        Directory.CreateDirectory(Path.Combine(extractRoot, "saves", "MyWorld"));
+        File.WriteAllText(Path.Combine(extractRoot, "saves", "MyWorld", "level.dat"), "OLDLEVEL");
+        string stage = Path.Combine(extractRoot, ".pcl-update", "stage", "map-test");
+        Directory.CreateDirectory(stage);
+        string archiveCache = Path.Combine(stage, ".pclmaps", "map.pclmap");
+        Directory.CreateDirectory(Path.GetDirectoryName(archiveCache));
+        using (FileStream fs = File.Create(archiveCache))
         using (ZipArchive zip = new(fs, ZipArchiveMode.Create)) {
-            WriteZipEntry(zip, "MyWorld/level.dat", "LEVEL");
-            WriteZipEntry(zip, "MyWorld/region/r.0.0.mca", "REGION");
+            WriteZipEntry(zip, "MyWorld/level.dat", "NEWLEVEL");
+            WriteZipEntry(zip, "MyWorld/region/r.0.0.mca", "NEWREGION");
         }
-        string saves = Path.Combine(extractRoot, "saves");
-        MapArchives.ExtractToDirectory(archive, saves);
-        Check(File.ReadAllText(Path.Combine(saves, "MyWorld", "level.dat")) == "LEVEL", "map archive extracts world file");
-        Check(File.ReadAllText(Path.Combine(saves, "MyWorld", "region", "r.0.0.mca")) == "REGION", "map archive extracts nested file");
-
-        string evilArchive = Path.Combine(extractRoot, "evil.pclmap");
-        using (FileStream fs = File.Create(evilArchive))
-        using (ZipArchive zip = new(fs, ZipArchiveMode.Create)) WriteZipEntry(zip, "../evil.txt", "EVIL");
-        bool evilRejected = false;
-        try { MapArchives.ExtractToDirectory(evilArchive, saves); } catch { evilRejected = true; }
-        Check(evilRejected, "map archive path traversal rejected");
-        Check(!File.Exists(Path.Combine(extractRoot, "evil.txt")), "map archive traversal wrote nothing");
+        string archiveHash = UpdateHashing.ComputeFileHash(archiveCache, "sha1");
+        PlanEntry mapCache = new() {
+            RelativePath = ".pclmaps/map.pclmap", Change = UpdateChange.Add, NeedsSource = true,
+            ExpectedAlgorithm = "sha1", ExpectedHash = archiveHash, ExpectedSize = new FileInfo(archiveCache).Length,
+            Target = new PackageFile { RelativePath = ".pclmaps/map.pclmap", Source = UpdateSourceKind.Package, MapArchive = true }
+        };
+        UpdatePlan mapApply = new() {
+            InstanceRoot = extractRoot, InstanceName = "TestInstance", PlanId = "map-test", StageDirectory = stage,
+            Entries = new List<PlanEntry> { mapCache }
+        };
+        UpdateApplier.Apply(mapApply);
+        Check(File.ReadAllText(Path.Combine(extractRoot, "saves", "MyWorld", "level.dat")) == "NEWLEVEL", "map archive transaction extracts and replaces world file");
+        Check(File.ReadAllText(Path.Combine(extractRoot, "saves", "MyWorld", "region", "r.0.0.mca")) == "NEWREGION", "map archive transaction extracts nested file");
+        Check(File.Exists(Path.Combine(extractRoot, ".pclmaps", "map.pclmap")), "map cache kept for later content comparison");
+        Check(!Directory.Exists(stage), "map archive stage cleaned after commit");
+        Check(File.Exists(Path.Combine(extractRoot, ".pcl-update", "manifest.json")), "map cache is recorded in manifest");
     } finally { Clean(extractRoot); }
+
+    string evilRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(Path.Combine(evilRoot, "saves"));
+        string stage = Path.Combine(evilRoot, ".pcl-update", "stage", "map-evil");
+        Directory.CreateDirectory(stage);
+        string archiveCache = Path.Combine(stage, ".pclmaps", "evil.pclmap");
+        Directory.CreateDirectory(Path.GetDirectoryName(archiveCache));
+        using (FileStream fs = File.Create(archiveCache))
+        using (ZipArchive zip = new(fs, ZipArchiveMode.Create)) WriteZipEntry(zip, "../evil.txt", "EVIL");
+        PlanEntry evilCache = new() {
+            RelativePath = ".pclmaps/evil.pclmap", Change = UpdateChange.Add, NeedsSource = true,
+            ExpectedAlgorithm = "sha1", ExpectedHash = UpdateHashing.ComputeFileHash(archiveCache, "sha1"), ExpectedSize = new FileInfo(archiveCache).Length,
+            Target = new PackageFile { RelativePath = ".pclmaps/evil.pclmap", Source = UpdateSourceKind.Package, MapArchive = true }
+        };
+        UpdatePlan evilPlan = new() { InstanceRoot = evilRoot, InstanceName = "TestInstance", PlanId = "map-evil", StageDirectory = stage, Entries = new List<PlanEntry> { evilCache } };
+        bool rejected = false;
+        try { UpdateApplier.Apply(evilPlan); } catch (Exception) { rejected = true; }
+        Check(rejected, "map archive path traversal rejected before applying");
+        Check(!File.Exists(Path.Combine(evilRoot, "evil.txt")), "map archive traversal wrote nothing");
+        Check(!File.Exists(Path.Combine(evilRoot, ".pclmaps", "evil.pclmap")), "map archive transaction rolled back cache on conflict");
+    } finally { Clean(evilRoot); }
+}
+
+// Files previously managed by this feature are removed when a package drops the whole top-level group.
+{
+    string removedGroupRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(Path.Combine(removedGroupRoot, "mods"));
+        Directory.CreateDirectory(Path.Combine(removedGroupRoot, ".pcl-update"));
+        File.WriteAllText(Path.Combine(removedGroupRoot, "mods", "old.jar"), "OLD");
+        AppliedManifest previous = new() { Files = { ["mods/old.jar"] = new AppliedManifestFile { Sha1 = H("OLD"), Size = 3 } } };
+        File.WriteAllText(Path.Combine(removedGroupRoot, ".pcl-update", "manifest.json"), Newtonsoft.Json.JsonConvert.SerializeObject(previous));
+        byte[] dummy = Encoding.UTF8.GetBytes("RP");
+        using UpdatePackage cfWithoutMods = UpdatePackage.OpenLocal(Fixture("cf.zip"), refs => refs.Select(r => new CurseForgeResolvedFile {
+            ProjectId = r.ProjectId, FileId = r.FileId, FileName = "pack.zip", TargetPath = "resourcepacks/pack.zip",
+            Sha1 = UpdateHashing.ComputeHash(dummy, "sha1"), Size = dummy.Length,
+            DownloadUrls = new List<string> { "https://example.invalid/pack.zip" }, Required = r.Required
+        }).ToList());
+        UpdatePlan removedPlan = UpdatePlanner.Build(cfWithoutMods, removedGroupRoot, "TestInstance");
+        Check(removedPlan.Entries.Any(e => e.RelativePath == "mods/old.jar" && e.Change == UpdateChange.Delete), "managed files in removed top-level group are deleted");
+    } finally { Clean(removedGroupRoot); }
+}
+
+// Opt-in first delete must not delete unmanaged files on the next run once a manifest exists.
+{
+    string baselineRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(Path.Combine(baselineRoot, "mods"));
+        File.WriteAllText(Path.Combine(baselineRoot, "mods", "user.jar"), "USER");
+        using UpdatePackage baselinePackage = UpdatePackage.OpenLocal(Fixture("eapack_plan.zip"));
+        UpdatePolicySet baselinePolicies = UpdatePlanner.CreateDefaultPolicies(baselinePackage);
+        BaselineApply:;
+        UpdatePlan baselinePlan = UpdatePlanner.Build(baselinePackage, baselineRoot, "TestInstance", baselinePolicies);
+        Check(!baselinePlan.Entries.Any(e => e.RelativePath == "mods/user.jar" && e.Change == UpdateChange.Delete), "default first plan keeps user jar");
+        UpdateStager.VerifyAndStage(baselinePackage, baselinePlan);
+        UpdateApplier.Apply(baselinePlan);
+        Check(File.Exists(Path.Combine(baselineRoot, "mods", "user.jar")), "default first apply keeps user jar");
+        File.WriteAllText(Path.Combine(baselineRoot, "mods", "later.jar"), "LATER");
+        UpdatePlan baselinePlan2 = UpdatePlanner.Build(baselinePackage, baselineRoot, "TestInstance", baselinePolicies);
+        Check(!baselinePlan2.Entries.Any(e => e.RelativePath == "mods/later.jar" && e.Change == UpdateChange.Delete), "later plan keeps unmanaged jar");
+    } finally { Clean(baselineRoot); }
+}
+
+
+// Local edits after planning abort before any write, and process lock blocks re-entrant Apply.
+{
+    string staleRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(Path.Combine(staleRoot, "mods"));
+        File.WriteAllText(Path.Combine(staleRoot, "mods", "a.jar"), "OLD");
+        using UpdatePackage pkg = UpdatePackage.OpenLocal(Fixture("eapack_plan.zip"));
+        UpdatePolicySet pol = UpdatePlanner.CreateDefaultPolicies(pkg);
+        UpdatePlan p = UpdatePlanner.Build(pkg, staleRoot, "TestInstance", pol);
+        UpdateStager.VerifyAndStage(pkg, p);
+        File.WriteAllText(Path.Combine(staleRoot, "mods", "a.jar"), "CHANGED_AFTER_PLAN");
+        bool rejected = false;
+        try { UpdateApplier.Apply(p); } catch (Exception) { rejected = true; }
+        Check(rejected, "local edit after planning rejects apply");
+        Check(File.ReadAllText(Path.Combine(staleRoot, "mods", "a.jar")) == "CHANGED_AFTER_PLAN", "local edit after planning is not overwritten");
+    } finally { Clean(staleRoot); }
+
+    string lockRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(lockRoot);
+        using (UpdateProcessLock.Acquire(lockRoot)) {
+            bool blocked = false;
+            try { using (UpdateProcessLock.Acquire(lockRoot)) { } } catch (Exception) { blocked = true; }
+            Check(blocked, "second update process lock is rejected");
+        }
+        using (UpdateProcessLock.Acquire(lockRoot)) { }
+        Check(true, "update process lock reacquires after release");
+    } finally { Clean(lockRoot); }
+}
+
+// A failing map extraction rolls back both extracted world files and the map cache.
+{
+    string rollbackMapRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(Path.Combine(rollbackMapRoot, "saves", "World"));
+        File.WriteAllText(Path.Combine(rollbackMapRoot, "saves", "World", "level.dat"), "OLDLEVEL");
+        File.WriteAllText(Path.Combine(rollbackMapRoot, "saves", "blocked"), "FILE_BLOCK");
+        string stage = Path.Combine(rollbackMapRoot, ".pcl-update", "stage", "map-rollback");
+        Directory.CreateDirectory(stage);
+        string archiveCache = Path.Combine(stage, ".pclmaps", "map.pclmap");
+        Directory.CreateDirectory(Path.GetDirectoryName(archiveCache));
+        using (FileStream fs = File.Create(archiveCache))
+        using (ZipArchive zip = new(fs, ZipArchiveMode.Create)) {
+            WriteZipEntry(zip, "World/level.dat", "NEWLEVEL");
+            WriteZipEntry(zip, "blocked/child.txt", "WILLFAIL");
+        }
+        PlanEntry cacheEntry = new() {
+            RelativePath = ".pclmaps/map.pclmap", Change = UpdateChange.Add, NeedsSource = true,
+            ExpectedAlgorithm = "sha1", ExpectedHash = UpdateHashing.ComputeFileHash(archiveCache, "sha1"), ExpectedSize = new FileInfo(archiveCache).Length,
+            Target = new PackageFile { RelativePath = ".pclmaps/map.pclmap", Source = UpdateSourceKind.Package, MapArchive = true }
+        };
+        UpdatePlan rollbackMapPlan = new() { InstanceRoot = rollbackMapRoot, InstanceName = "TestInstance", PlanId = "map-rollback", StageDirectory = stage, Entries = new List<PlanEntry> { cacheEntry } };
+        bool failed = false;
+        try { UpdateApplier.Apply(rollbackMapPlan); } catch (Exception) { failed = true; }
+        Check(failed, "map extraction failure is reported");
+        Check(File.ReadAllText(Path.Combine(rollbackMapRoot, "saves", "World", "level.dat")) == "OLDLEVEL", "map extraction failure restores existing save");
+        Check(!File.Exists(Path.Combine(rollbackMapRoot, "saves", "blocked", "child.txt")), "map extraction failure leaves no added save file");
+        Check(!File.Exists(Path.Combine(rollbackMapRoot, ".pclmaps", "map.pclmap")), "map extraction failure rolls back installed cache");
+        Check(File.ReadAllText(Path.Combine(rollbackMapRoot, "saves", "blocked")) == "FILE_BLOCK", "map extraction failure leaves blocking file untouched");
+    } finally { Clean(rollbackMapRoot); }
 }
 
 Console.WriteLine($"ALL PASSED {passed}");
