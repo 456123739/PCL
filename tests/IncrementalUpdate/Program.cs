@@ -43,7 +43,9 @@ foreach (var (name, window) in new[] { ("raw", -15), ("wrapped", 15), ("gzip", 3
     byte[] input = File.ReadAllBytes(Fixture("zlib_" + name + ".bin"));
     byte[] expected = File.ReadAllBytes(Fixture("zlib_" + name + ".expected"));
     byte[] actual = NativeCodecs.ZlibDeflateWindow(input, window);
-    Check(actual.SequenceEqual(expected), "zlib " + name);
+    if (!actual.SequenceEqual(expected))
+        throw new Exception($"FAILED: zlib {name}，actual={Convert.ToHexString(actual)}，expected={Convert.ToHexString(expected)}");
+    Check(true, "zlib " + name);
 }
 
 // canonical signature vectors from Easier
