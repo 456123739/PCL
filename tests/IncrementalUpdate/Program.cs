@@ -38,7 +38,6 @@ var entriesNoDir = entries.Where(e => !e.Item1.EndsWith("/")).ToList();
 string sig2 = UpdateHashing.ComputeHash(Encoding.UTF8.GetBytes(CanonicalJson.SignaturePayload(settings, manifest, entriesNoDir, true)), "sha256");
 Check(sig2 == "a0b0f9a71ba9b14546ee4446001c7ebfadaced576814fb73c36e6d2c590b00d5", "signature v2 EAPK2 vector");
 
-Console.WriteLine($"ALL PASSED {passed}");
 
 string NewRoot() { string p = Path.Combine(Path.GetTempPath(), "pcl-update-test-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(p); return p; }
 void Clean(string p) { try { if (Directory.Exists(p)) Directory.Delete(p, true); } catch { } }
@@ -271,6 +270,18 @@ finally { Clean(planRoot); }
         Check(!File.Exists(Path.Combine(badJournalRoot, ".pcl-update", "manifest.json")), "recover rejects external manifest path");
         Check(warnings.Count > 0, "recover reports invalid journal");
     } finally { Clean(badJournalRoot); }
+}
+
+
+// Missing required CurseForge metadata blocks the plan instead of silently updating an incomplete pack.
+{
+    string cfMissingRoot = NewRoot();
+    try {
+        using UpdatePackage cfMissing = UpdatePackage.OpenLocal(Fixture("cf.zip"), refs => Array.Empty<CurseForgeResolvedFile>());
+        UpdatePlan missingPlan = UpdatePlanner.Build(cfMissing, cfMissingRoot, "TestInstance");
+        Check(missingPlan.Errors.Any(e => e.Contains("CurseForge")), "missing required CurseForge file blocks apply");
+        Check(!missingPlan.CanApply, "blocked plan cannot apply");
+    } finally { Clean(cfMissingRoot); }
 }
 
 Console.WriteLine($"ALL PASSED {passed}");

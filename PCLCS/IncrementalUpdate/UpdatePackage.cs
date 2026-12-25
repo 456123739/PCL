@@ -142,7 +142,8 @@ public sealed class UpdatePackage : IDisposable {
         foreach (PackageFile file in _files) {
             if (file.Source == UpdateSourceKind.Download && (file.DownloadUrls.Count == 0 || !HasAnyHash(file))) {
                 file.Unsupported = true;
-                AddWarning("缺少下载地址或哈希，已跳过：" + file.RelativePath);
+                if (file.ClientUnsupported || file.Optional) AddWarning("可选或仅服务端文件缺少下载地址或哈希，已跳过：" + file.RelativePath);
+                else AddBlockingError("必需的下载文件缺少下载地址或哈希，无法安全更新：" + file.RelativePath);
             }
         }
         _files.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.RelativePath, b.RelativePath));
@@ -186,6 +187,8 @@ public sealed class UpdatePackage : IDisposable {
             HasSignature = true;
             SignatureExpected = signature;
             SignatureVersion = _manifest["signature_version"]?.Value<int?>() ?? 1;
+            if (SignatureVersion != 1 && SignatureVersion != 2)
+                throw new InvalidDataException("更新包使用了当前版本不支持的签名版本：" + SignatureVersion);
             Info.Signed = true;
             SignatureReason = "待校验";
         } else {
@@ -276,20 +279,23 @@ public sealed class UpdatePackage : IDisposable {
             if (env != null) {
                 string client = env.ToString();
                 if (client.Equals("optional", StringComparison.OrdinalIgnoreCase)) file.Optional = true;
-                else if (client.Equals("unsupported", StringComparison.OrdinalIgnoreCase)) file.Unsupported = true;
+                else if (client.Equals("unsupported", StringComparison.OrdinalIgnoreCase)) { file.Unsupported = true; file.ClientUnsupported = true; }
             }
             if (map.ContainsKey(path)) throw new InvalidDataException("modrinth.index.json 中存在重复路径：" + path);
             map[path] = file;
         }
     }
 
-    private void AddOverrides(Dictionary<string, PackageFile> map, string prefix) {
-        if (string.IsNullOrEmpty(prefix)) return;
+    private void AddOverrides(Dictionary<string, PackageFile> map, string prefix, bool skipRootMetadata = false) {
+        if (prefix == null) prefix = "";
         Dictionary<string, string> overrideByPath = new(StringComparer.OrdinalIgnoreCase);
         foreach (PackageEntry entry in _entries) {
             if (entry.IsDirectory || !entry.RawName.StartsWith(prefix, StringComparison.Ordinal)) continue;
             string rel = entry.RawName.Substring(prefix.Length);
             if (string.IsNullOrEmpty(rel)) continue;
+            if (skipRootMetadata && (rel.Equals("manifest.json", StringComparison.OrdinalIgnoreCase) ||
+                                     rel.Equals("modlist.html", StringComparison.OrdinalIgnoreCase) ||
+                                     rel.Equals("modrinth.index.json", StringComparison.OrdinalIgnoreCase))) continue;
             string path = PathSafety.NormalizeRelative(rel);
             if (overrideByPath.TryGetValue(path, out string existingName)) {
                 if (existingName != entry.RawName) AddWarning("更新包同一路径出现多个 override 条目，按后出现者为准：" + path);
@@ -377,11 +383,18 @@ public sealed class UpdatePackage : IDisposable {
             foreach (CurseForgeResolvedFile file in resolved) if (file != null) resolvedMap[(file.ProjectId, file.FileId)] = file;
             foreach (CurseForgeReference reference in refs) {
                 if (!resolvedMap.TryGetValue((reference.ProjectId, reference.FileId), out CurseForgeResolvedFile file)) {
-                    AddWarning($"无法获取 CurseForge 文件元数据（项目 {reference.ProjectId}，文件 {reference.FileId}），已跳过");
+                    string message = $"无法获取 CurseForge 文件元数据（项目 {reference.ProjectId}，文件 {reference.FileId}）";
+                    if (reference.Required) AddBlockingError(message + "，必需的 Mod 无法更新"); else AddWarning(message + "，可选文件已跳过");
                     continue;
                 }
                 if (string.IsNullOrEmpty(file.TargetPath)) {
-                    AddWarning($"CurseForge 文件没有目标路径（文件 {reference.FileId}），已跳过");
+                    string message = $"CurseForge 文件没有目标路径（文件 {reference.FileId}）";
+                    if (reference.Required) AddBlockingError(message); else AddWarning(message + "，可选文件已跳过");
+                    continue;
+                }
+                if (file.DownloadUrls == null || file.DownloadUrls.Count == 0 || string.IsNullOrEmpty(file.Sha1)) {
+                    string message = $"CurseForge 文件缺少下载地址或 SHA1（项目 {reference.ProjectId}，文件 {reference.FileId}）";
+                    if (reference.Required) AddBlockingError(message); else AddWarning(message + "，可选文件已跳过");
                     continue;
                 }
                 string path = PathSafety.NormalizeRelative(file.TargetPath);
@@ -393,7 +406,7 @@ public sealed class UpdatePackage : IDisposable {
                     Sha1 = file.Sha1,
                     Size = file.Size > 0 ? file.Size : -1,
                     Optional = !reference.Required,
-                    DownloadUrls = new List<string>(file.DownloadUrls ?? new List<string>())
+                    DownloadUrls = new List<string>(file.DownloadUrls)
                 };
                 if (map.ContainsKey(path)) {
                     AddWarning("CurseForge 清单映射到重复路径，保留前一个：" + path);
@@ -403,9 +416,13 @@ public sealed class UpdatePackage : IDisposable {
             }
         }
         string overrides = manifest["overrides"]?.ToString() ?? "";
-        if (!string.IsNullOrEmpty(overrides) && overrides != "." && overrides != "./") {
-            string normalizedOverrides = PathSafety.NormalizeRelative(overrides.TrimEnd('/'));
-            AddOverrides(map, prefix + normalizedOverrides + "/");
+        if (!string.IsNullOrEmpty(overrides)) {
+            string trimmed = overrides.TrimEnd('/');
+            if (trimmed == "." || trimmed == "./") AddOverrides(map, prefix, skipRootMetadata: true);
+            else {
+                string normalizedOverrides = PathSafety.NormalizeRelative(trimmed);
+                AddOverrides(map, prefix + normalizedOverrides + "/");
+            }
         }
         AddOverrides(map, prefix + "client-overrides/");
         _files.AddRange(map.Values);
@@ -459,6 +476,10 @@ public sealed class UpdatePackage : IDisposable {
 
     private void AddWarning(string message) {
         if (!string.IsNullOrEmpty(message) && !Info.Warnings.Contains(message)) Info.Warnings.Add(message);
+    }
+
+    private void AddBlockingError(string message) {
+        if (!string.IsNullOrEmpty(message) && !Info.BlockingErrors.Contains(message)) Info.BlockingErrors.Add(message);
     }
 
     private static bool HasAnyHash(PackageFile file) {

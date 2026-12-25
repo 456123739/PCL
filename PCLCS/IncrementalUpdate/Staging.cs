@@ -88,7 +88,7 @@ public static class UpdateStager {
             try {
                 if (selectedEntry != null && !entry.IsDirectory) {
                     stagePath = StagePath(plan, selectedEntry.RelativePath);
-                    output = OpenStageOutput(stagePath);
+                    output = OpenStageOutput(stagePath, plan.StageDirectory, selectedEntry.RelativePath);
                 }
                 EntryDigest digest = ReadEntry(package, entry, output, extraAlgorithm, ref processed, totalBytes, progress, cancellation);
                 if (selectedEntry != null && !entry.IsDirectory) VerifyDigest(entry, selectedEntry, digest);
@@ -116,7 +116,7 @@ public static class UpdateStager {
             PackageEntry entry = planEntry.PackageEntry;
             if (entry.IsDirectory) throw new InvalidDataException("目标条目是目录：" + planEntry.RelativePath);
             string stagePath = StagePath(plan, planEntry.RelativePath);
-            using FileStream output = OpenStageOutput(stagePath);
+            using FileStream output = OpenStageOutput(stagePath, plan.StageDirectory, planEntry.RelativePath);
             EntryDigest digest = ReadEntry(package, entry, output, ExpectedHashAlgorithm(planEntry), ref processed, totalBytes, progress, cancellation);
             VerifyDigest(entry, planEntry, digest);
         }
@@ -144,6 +144,7 @@ public static class UpdateStager {
 
     private static bool StageEntryValid(PlanEntry entry, string path) {
         try {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return false;
             if (entry.ExpectedSize >= 0 && new FileInfo(path).Length != entry.ExpectedSize) return false;
             if (string.IsNullOrEmpty(entry.ExpectedHash)) return true;
             string actual;
@@ -166,6 +167,7 @@ public static class UpdateStager {
             if (!entry.NeedsSource) continue;
             if (onlyPackage && entry.Target != null && entry.Target.Source != UpdateSourceKind.Package) continue;
             if (entry.Target == null) throw new InvalidDataException("计划条目缺少来源：" + entry.RelativePath);
+            PathSafety.EnsureNoReparsePoint(plan.StageDirectory, entry.RelativePath);
             string stagePath = StagePath(plan, entry.RelativePath);
             if (!File.Exists(stagePath)) throw new FileNotFoundException("暂存文件不存在，可能下载未完成：" + entry.RelativePath, stagePath);
             if (entry.ExpectedSize >= 0) {
@@ -240,7 +242,8 @@ public static class UpdateStager {
         return PathSafety.CombineWithin(plan.StageDirectory, relativePath);
     }
 
-    private static FileStream OpenStageOutput(string path) {
+    private static FileStream OpenStageOutput(string path, string stageRoot, string relativePath) {
+        PathSafety.EnsureNoReparsePoint(stageRoot, relativePath);
         string directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
         if (Directory.Exists(path)) throw new InvalidDataException("暂存目标是一个目录：" + path);

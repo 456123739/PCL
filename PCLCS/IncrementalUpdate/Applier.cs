@@ -167,8 +167,10 @@ public static class UpdateApplier {
 
         PlanEntry planEntry = plan.Entries.FirstOrDefault(e => e.RelativePath.Equals(op.RelativePath, StringComparison.OrdinalIgnoreCase) && e.NeedsSource);
         if (planEntry == null) throw new InvalidOperationException("找不到计划操作：" + op.RelativePath);
+        PathSafety.EnsureNoReparsePoint(plan.StageDirectory, op.RelativePath);
         string stage = PathSafety.CombineWithin(plan.StageDirectory, op.RelativePath);
         if (!File.Exists(stage)) throw new FileNotFoundException("暂存文件不存在：" + op.RelativePath, stage);
+        if ((File.GetAttributes(stage) & FileAttributes.ReparsePoint) != 0) throw new IOException("暂存文件是符号链接：" + op.RelativePath);
         string temporary = target + ".pcl_new";
         if (File.Exists(temporary)) File.Delete(temporary);
         if (Directory.Exists(temporary)) throw new IOException("临时目标被目录占用：" + temporary);

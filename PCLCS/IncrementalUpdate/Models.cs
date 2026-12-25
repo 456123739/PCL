@@ -123,6 +123,8 @@ public sealed class PackageFile {
     public long Size { get; set; } = -1;
     public bool Optional { get; set; }
     public bool Unsupported { get; set; }
+    /// <summary>清单明确声明该项不适用于客户端（例如 Modrinth 的 server-only）。</summary>
+    public bool ClientUnsupported { get; set; }
     public string DisplayName { get; set; }
     public uint? ZipCrc32 { get; set; }
     public UpdateSourceKind Source { get; set; }
@@ -155,6 +157,8 @@ public sealed class UpdatePackageInfo {
     public List<string> PartialTops { get; set; } = new();
     public Dictionary<string, string> RecommendedStrategies { get; set; } = new();
     public List<string> Warnings { get; set; } = new();
+    /// <summary>无法安全继续更新包的硬性错误，由计划器复制到计划并阻止应用。</summary>
+    public List<string> BlockingErrors { get; set; } = new();
 }
 
 /// <summary>用户对某个顶层目录的更新策略。</summary>

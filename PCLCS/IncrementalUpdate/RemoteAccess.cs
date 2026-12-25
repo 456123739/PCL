@@ -91,6 +91,10 @@ public sealed class HttpRangeSource : IRandomAccessSource {
         if ((int)response.StatusCode != 206) {
             throw new InvalidDataException($"更新包服务器未按 Range 返回 206（状态 {(int)response.StatusCode}）：{url}");
         }
+        ContentRangeHeaderValue contentRange = response.Content.Headers.ContentRange;
+        if (contentRange == null || !contentRange.From.HasValue || contentRange.From.Value != offset ||
+            !contentRange.HasLength || !contentRange.Length.HasValue || contentRange.Length.Value != _length)
+            throw new InvalidDataException("更新包服务器返回了错误的 Range 区间：" + url);
         using Stream stream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
         int read = 0;
         while (read < count) {
@@ -103,6 +107,7 @@ public sealed class HttpRangeSource : IRandomAccessSource {
 
     private static DownloadResult Probe(IReadOnlyList<string> urls, long expectedSize, string expectedSha1, Action<long, long> progress, CancellationToken cancellation) {
         Exception last = null;
+        string fullCandidate = null;
         foreach (string url in urls) {
             try {
                 using HttpRequestMessage request = new(HttpMethod.Get, url);
@@ -117,17 +122,34 @@ public sealed class HttpRangeSource : IRandomAccessSource {
                     return new DownloadResult { RangeMode = true, Length = total };
                 }
                 if (status == 200) {
-                    // 服务器忽略 Range：整包落到临时文件。虽然不能省网络，但仍可继续用同一套增量计划。
-                    string temp = Path.Combine(Path.GetTempPath(), "pcl-update-" + Guid.NewGuid().ToString("N") + ".part");
-                    try {
-                        long length = SaveFull(response, temp, expectedSize, expectedSha1, progress, cancellation, out string computedSha1);
-                        return new DownloadResult { RangeMode = false, Length = length, TempPath = temp, FullSource = new FileRandomAccessSource(temp), ComputedSha1 = computedSha1 };
-                    } catch {
-                        try { File.Delete(temp); } catch { }
-                        throw;
-                    }
+                    // 先记下这个源，继续尝试其余镜像是否支持 Range；全部不支持时才整包回退。
+                    if (fullCandidate == null) fullCandidate = url;
+                    continue;
                 }
-                throw new InvalidDataException($"更新包服务器返回状态 {status}：{url}");
+                last = new InvalidDataException($"更新包服务器返回状态 {status}：{url}");
+            } catch (OperationCanceledException) {
+                throw;
+            } catch (Exception ex) {
+                last = ex;
+            }
+        }
+        if (fullCandidate != null) {
+            try {
+                // 忽略 Range 的服务器：整包落到临时文件。虽然不能省网络，但仍可继续用同一套增量计划。
+                string temp = Path.Combine(Path.GetTempPath(), "pcl-update-" + Guid.NewGuid().ToString("N") + ".part");
+                try {
+                    using HttpRequestMessage request = new(HttpMethod.Get, fullCandidate);
+                    request.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
+                    AddApiKey(request, fullCandidate);
+                    using HttpResponseMessage response = Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).GetAwaiter().GetResult();
+                    int status = (int)response.StatusCode;
+                    if (status != 200) throw new InvalidDataException($"更新包服务器返回状态 {status}：{fullCandidate}");
+                    long length = SaveFull(response, temp, expectedSize, expectedSha1, progress, cancellation, out string computedSha1);
+                    return new DownloadResult { RangeMode = false, Length = length, TempPath = temp, FullSource = new FileRandomAccessSource(temp), ComputedSha1 = computedSha1 };
+                } catch {
+                    try { File.Delete(temp); } catch { }
+                    throw;
+                }
             } catch (OperationCanceledException) {
                 throw;
             } catch (Exception ex) {

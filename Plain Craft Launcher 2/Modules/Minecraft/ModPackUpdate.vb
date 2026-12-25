@@ -83,7 +83,7 @@ Public Module ModPackUpdate
             Hint("请从版本设置的「更新」页进入在线整合包选择流程。", HintType.Red)
             Return
         End If
-        If Version Is Nothing Then
+        If Version Is Nothing OrElse Project Is Nothing OrElse (Project.Types And ResourceTypes.ModPack) <> ResourceTypes.ModPack Then
             Hint("没有选择有效的整合包版本！", HintType.Red)
             Return
         End If
@@ -147,11 +147,16 @@ Public Module ModPackUpdate
         RunInUi(
         Sub()
             If McInstanceLock.IsLocked(Instance) Then
+                ClearPending()
                 Hint("该版本正在被修改，请稍后再试！", HintType.Red)
                 Return
             End If
             PageInstanceLeft.Instance = Instance
             FrmMain.PageChange(FormMain.PageType.InstanceSetup, FormMain.PageSubType.InstanceUpdate)
+            If Not (FrmMain.PageCurrent = FormMain.PageType.InstanceSetup AndAlso FrmMain.PageCurrentSub = FormMain.PageSubType.InstanceUpdate) Then
+                ClearPending()
+                Return
+            End If
             FrmInstanceUpdate?.ActivatePending()
         End Sub)
     End Sub
@@ -253,8 +258,8 @@ Public Module ModPackUpdate
             DirectoryUtils.Create(Folder)
             Dim ZstdPath = Folder & "libzstd" & Suffix & ".dll"
             Dim ZlibPath = Folder & "zlib1_" & Suffix & ".dll"
-            If Not FileUtils.Exists(ZstdPath) Then ExtractResources(ZstdPath, "libzstd" & Suffix)
-            If Not FileUtils.Exists(ZlibPath) Then ExtractResources(ZlibPath, "zlib1_" & Suffix)
+            ExtractResources(ZstdPath, "libzstd" & Suffix)
+            ExtractResources(ZlibPath, "zlib1_" & Suffix)
             NativeCodecs.Configure(ZstdPath, ZlibPath)
             NativeReady = True
         End SyncLock

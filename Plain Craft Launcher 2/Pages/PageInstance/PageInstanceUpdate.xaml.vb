@@ -11,6 +11,7 @@ Public Class PageInstanceUpdate
     Private _request As UpdateRequest
     Private _successMessage As String
     Private _updatingPolicyUi As Boolean
+    Private _rebuildRequested As Boolean
     Private _loadersReady As Boolean
 
     Private Class PlanBuildInput
@@ -91,6 +92,7 @@ Public Class PageInstanceUpdate
     Private Sub StartAnalysis(Request As UpdateRequest)
         If Request Is Nothing Then Return
         _successMessage = ""
+        _rebuildRequested = False
         If _session IsNot Nothing Then
             DisposeSessionSafe(_session)
             _session = Nothing
@@ -105,11 +107,12 @@ Public Class PageInstanceUpdate
     End Sub
 
     Private Sub AnalyzeWorker(Task As LoaderTask(Of UpdateRequest, UpdateSession))
+        Dim Request = Task.Input
         Dim Result As UpdateSession = Nothing
         Try
-            Result = ModPackUpdate.Analyze(Task.Input, Task.CreateCancellationToken(),
+            Result = ModPackUpdate.Analyze(Request, Task.CreateCancellationToken(),
                 Sub(P) Task.Progress = P)
-            If Task.IsCanceled Then
+            If Task.IsCanceled OrElse Task.Input IsNot Request Then
                 Result?.Dispose()
                 Return
             End If
@@ -158,8 +161,10 @@ Public Class PageInstanceUpdate
     Private Sub BuildWorker(Task As LoaderTask(Of PlanBuildInput, UpdatePlan))
         Dim Input = Task.Input
         If Input Is Nothing OrElse Input.Session Is Nothing Then Return
-        Task.Output = ModPackUpdate.BuildPlan(Input.Session, Input.Policies, Task.CreateCancellationToken(),
+        Dim NewPlan = ModPackUpdate.BuildPlan(Input.Session, Input.Policies, Task.CreateCancellationToken(),
             Sub(P) Task.Progress = P)
+        If Task.IsCanceled OrElse Task.Input IsNot Input Then Return
+        Task.Output = NewPlan
     End Sub
 
     Private Sub BuildStateChanged(Loader As LoaderBase, NewState As LoadState, OldState As LoadState)
@@ -186,6 +191,10 @@ Public Class PageInstanceUpdate
                 End If
             Case LoadState.Canceled
         End Select
+        If _rebuildRequested AndAlso IsCurrent AndAlso _session IsNot Nothing AndAlso NewState <> LoadState.Loading Then
+            _rebuildRequested = False
+            StartPolicyRebuild()
+        End If
         TryDisposePendingSessions()
     End Sub
 
@@ -227,6 +236,7 @@ Public Class PageInstanceUpdate
         If ClearPendingRequest Then ModPackUpdate.ClearPending()
         _request = Nothing
         _successMessage = ""
+        _rebuildRequested = False
         If AnalyzeLoader IsNot Nothing AndAlso AnalyzeLoader.State = LoadState.Loading Then AnalyzeLoader.Cancel()
         If _session IsNot Nothing Then
             DisposeSessionSafe(_session)
@@ -468,6 +478,12 @@ Public Class PageInstanceUpdate
     Private Sub StartPolicyRebuild()
         If _session Is Nothing OrElse _session.Plan Is Nothing Then Return
         If _updatingPolicyUi Then Return
+        If BuildLoader.State = LoadState.Loading Then
+            _rebuildRequested = True
+            LabPlanStatus.Text = "正在重新计算，完成后会按最新策略再计算一次…"
+            Return
+        End If
+        _rebuildRequested = False
         Dim Input As New PlanBuildInput With {
             .Session = _session,
             .Policies = ClonePolicies(_session.Policies)

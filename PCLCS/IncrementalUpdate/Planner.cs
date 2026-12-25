@@ -40,7 +40,7 @@ public static class UpdatePlanner {
             if (!TryParseStrategy(pair.Value, out UpdateStrategy strategy)) {
                 throw new InvalidDataException($"更新包使用了当前版本不认识的更新策略：{key} = {pair.Value}");
             }
-            if (!key.Contains("/") && !key.StartsWith("#root", StringComparison.OrdinalIgnoreCase)) {
+            if (!key.Contains("/") && (key.Equals(RootGroup, StringComparison.OrdinalIgnoreCase) || !key.StartsWith("#root", StringComparison.OrdinalIgnoreCase))) {
                 if (policies.Groups.TryGetValue(key, out PolicyGroup group)) {
                     group.Strategy = strategy;
                 } else if (package.Files.Any(f => f.RelativePath.Equals(key, StringComparison.OrdinalIgnoreCase))) {
@@ -122,6 +122,7 @@ public static class UpdatePlanner {
             Policies = NormalizePolicies(package, policies)
         };
         foreach (string warning in package.Info.Warnings) AddWarning(plan, warning);
+        foreach (string blocker in package.Info.BlockingErrors) if (!string.IsNullOrEmpty(blocker) && !plan.Errors.Contains(blocker)) plan.Errors.Add(blocker);
         try {
             foreach (string recoveryWarning in UpdateApplier.Recover(root)) AddWarning(plan, recoveryWarning);
         } catch (Exception ex) {

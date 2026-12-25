@@ -1433,6 +1433,17 @@ Public Class FormMain
             Hint("该版本正在被修改，暂时无法进入版本设置！", HintType.Red)
             Return
         End If
+        '在线更新流程只跨“整合包列表”和“资源详情”两个页面，离开该流程时清除目标实例，防止误把普通整合包安装当成更新。
+        If ModPackUpdate.OnlineTarget IsNot Nothing Then
+            Select Case Stack.Page
+                Case PageType.ResourceDetail
+                Case PageType.Download
+                    Dim EffectiveSubType = If(SubType = CType(-1, PageSubType), If(FrmDownloadLeft Is Nothing, PageSubType.DownloadInstall, FrmDownloadLeft.PageID), SubType)
+                    If EffectiveSubType <> PageSubType.DownloadPack Then ModPackUpdate.ClearOnlineTarget()
+                Case Else
+                    ModPackUpdate.ClearOnlineTarget()
+            End Select
+        End If
         AniControlEnabled += 1
         Try
 

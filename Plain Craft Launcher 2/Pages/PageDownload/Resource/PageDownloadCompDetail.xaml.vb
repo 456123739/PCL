@@ -322,7 +322,7 @@ GroupDone:
         '决定按钮显示
         BtnIntroWeb.Text = $"转到 {Project.Platform}"
         BtnIntroWiki.Visibility = If(Project.WikiId = 0, Visibility.Collapsed, Visibility.Visible)
-        If ModPackUpdate.OnlineTarget IsNot Nothing Then
+        If ModPackUpdate.OnlineTarget IsNot Nothing AndAlso (Project.Types And ResourceTypes.ModPack) = ResourceTypes.ModPack Then
             HintUpdate.Text = $"正在为版本 {ModPackUpdate.OnlineTarget.Name} 选择在线更新包。点击下方版本即可分析差异；不会新建实例。"
             HintUpdate.Visibility = Visibility.Visible
             BtnCancelUpdate.Visibility = Visibility.Visible
@@ -337,7 +337,7 @@ GroupDone:
     '整合包安装
     Public Sub Install_Click(sender As MyListItem, e As EventArgs)
         Try
-            If ModPackUpdate.OnlineTarget IsNot Nothing Then
+            If ModPackUpdate.OnlineTarget IsNot Nothing AndAlso (Project.Types And ResourceTypes.ModPack) = ResourceTypes.ModPack Then
                 Dim OnlineFile As ResourceVersion = sender.Tag
                 ModPackUpdate.SubmitOnline(Project, OnlineFile)
                 Return
