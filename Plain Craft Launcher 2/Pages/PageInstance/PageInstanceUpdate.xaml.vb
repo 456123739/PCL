@@ -283,7 +283,7 @@ Public Class PageInstanceUpdate
             WriteRunLog("错误：" & ErrorText, LogLevel.Error)
         Next
         Dim Listed As Integer = 0
-        Dim ChangedTotal As Integer = Plan.Entries.Count(Function(Item) Item.Change <> UpdateChange.Unchanged)
+        Dim ChangedTotal As Integer = Plan.Entries.Where(Function(Item) Item.Change <> UpdateChange.Unchanged).Count()
         For Each Entry In Plan.Entries
             If Entry.Change = UpdateChange.Unchanged Then Continue For
             If Listed >= 5000 Then Exit For

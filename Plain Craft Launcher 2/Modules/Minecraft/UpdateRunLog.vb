@@ -48,10 +48,10 @@ Public Class UpdateRunLog
             If Not _disposed AndAlso _writer IsNot Nothing Then
                 Try
                     _writer.WriteLine(Line)
-                Catch ex As Exception
+                Catch WriteError As Exception
                     _writer = Nothing
                     FileAvailable = False
-                    FileError = ex.Message
+                    FileError = WriteError.Message
                 End Try
             End If
         End SyncLock

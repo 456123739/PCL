@@ -133,27 +133,27 @@ Public Class PageOtherLog
         ComboPclLog.Items.Clear()
         Dim FilePaths As New List(Of String)
         For Index = 1 To 5
-            Dim Path = Paths.BaseThenName & "Log" & Index & ".txt"
-            If Not File.Exists(Path) AndAlso Index > 1 Then Continue For
-            FilePaths.Add(Path)
+            Dim LogPath = Paths.BaseThenName & "Log" & Index & ".txt"
+            If Not File.Exists(LogPath) AndAlso Index > 1 Then Continue For
+            FilePaths.Add(LogPath)
         Next
         Dim UpdateLogFolder = Paths.BaseThenName & "UpdateLogs\"
         Try
             If Directory.Exists(UpdateLogFolder) Then
-                For Each Path In Directory.GetFiles(UpdateLogFolder, "Update-*.log").
-                    OrderByDescending(Function(File) File.GetLastWriteTimeUtc(File)).Take(20)
-                    FilePaths.Add(Path)
+                Dim UpdateFiles = Directory.GetFiles(UpdateLogFolder, "Update-*.log").OrderByDescending(Function(Item) IO.File.GetLastWriteTimeUtc(Item)).Take(20).ToList()
+                For Each UpdateFile In UpdateFiles
+                    FilePaths.Add(UpdateFile)
                 Next
             End If
         Catch
             '更新日志目录不可读时仍应显示 PCL 主日志。
         End Try
-        For Each Path In FilePaths
-            Dim Label = If(Path.StartsWith(UpdateLogFolder, StringComparison.OrdinalIgnoreCase), "更新日志：" & Path.GetFileName(Path), Path.GetFileName(Path))
-            If Not File.Exists(Path) Then Label &= "（尚未生成）"
+        For Each LogPath In FilePaths
+            Dim Label = If(LogPath.StartsWith(UpdateLogFolder, StringComparison.OrdinalIgnoreCase), "更新日志：" & IO.Path.GetFileName(LogPath), IO.Path.GetFileName(LogPath))
+            If Not File.Exists(LogPath) Then Label &= "（尚未生成）"
             ComboPclLog.Items.Add(New MyComboBoxItem With {
                 .Content = Label,
-                .Tag = Path
+                .Tag = LogPath
             })
         Next
         If ComboPclLog.Items.Count = 0 Then
