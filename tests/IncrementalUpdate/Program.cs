@@ -1,4 +1,5 @@
 using System.Text;
+using IncrementalUpdate.Tests;
 using PCLCS.IncrementalUpdate;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -158,3 +159,118 @@ try {
     Check(plan2.Entries.All(e => !(e.Change == UpdateChange.Delete && e.RelativePath == "mods/user2.jar")), "plan2 preserves unmanaged user jar");
 }
 finally { Clean(planRoot); }
+
+// HTTP Range: only needed byte ranges are fetched, and servers without Range fall back to a verified full download.
+{
+    byte[] remoteBytes = File.ReadAllBytes(Fixture("eapack_v2.zip"));
+    string remoteSha1 = UpdateHashing.ComputeHash(remoteBytes, "sha1");
+    using TestHttpServer server = new();
+    server.AddRoute("/range", remoteBytes, true);
+    server.AddRoute("/full", remoteBytes, false);
+    server.AddRoute("/tampered-range", remoteBytes.Select((b, i) => i == 600 ? (byte)(b ^ 0x40) : b).ToArray(), true);
+
+    using (UpdatePackage remote = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/range" }, remoteSha1, remoteBytes.Length)) {
+        Check(remote.HasSignature, "remote signature detected");
+        Check(server.FullRequests == 0 && server.RangeRequests > 0, "remote package read through ranges only");
+        string remoteRoot = NewRoot();
+        try {
+            UpdatePlan remotePlan = UpdatePlanner.Build(remote, remoteRoot, "RemoteInstance");
+            UpdateStager.VerifyAndStage(remote, remotePlan);
+            Check(remote.SignatureVerified == true, "remote signature verified");
+            Check(File.Exists(Path.Combine(remotePlan.StageDirectory, "mods", "a.jar")), "remote jar staged");
+        } finally { Clean(remoteRoot); }
+    }
+
+    using (UpdatePackage fallback = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/missing", server.BaseUrl + "/full" }, remoteSha1, remoteBytes.Length)) {
+        Check(fallback.Info.Warnings.Any(w => w.Contains("不支持分段")), "remote full download fallback");
+    }
+
+    bool badFullRejected = false;
+    try {
+        using UpdatePackage bad = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/full" }, new string('0', 40), remoteBytes.Length);
+    } catch { badFullRejected = true; }
+    Check(badFullRejected, "remote full download hash rejected");
+
+    bool badRangeSignatureRejected = false;
+    string badRoot = NewRoot();
+    try {
+        using UpdatePackage bad = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/tampered-range" }, remoteSha1, remoteBytes.Length);
+        UpdatePlan badPlan = UpdatePlanner.Build(bad, badRoot, "TamperedRemote");
+        try { UpdateStager.VerifyAndStage(bad, badPlan); } catch { badRangeSignatureRejected = true; }
+    } finally { Clean(badRoot); }
+    Check(badRangeSignatureRejected, "remote tampered signed package rejected");
+}
+
+// Crash recovery: installing journals roll back targets, installed journals finish the manifest commit.
+{
+    string recoverRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(Path.Combine(recoverRoot, "mods"));
+        File.WriteAllText(Path.Combine(recoverRoot, "mods", "a.jar"), "OLD_A");
+        File.WriteAllText(Path.Combine(recoverRoot, "mods", "delete.jar"), "OLD_DEL");
+        string work = Path.Combine(recoverRoot, ".pcl-update", "work", "crash-session");
+        Directory.CreateDirectory(Path.Combine(work, "backup", "mods"));
+        File.WriteAllText(Path.Combine(work, "backup", "mods", "a.jar"), "OLD_A");
+        File.WriteAllText(Path.Combine(work, "backup", "mods", "delete.jar"), "OLD_DEL");
+        File.WriteAllText(Path.Combine(recoverRoot, "mods", "a.jar"), "NEW_A");
+        File.WriteAllText(Path.Combine(recoverRoot, "mods", "new.jar"), "NEW_ADD");
+        File.Delete(Path.Combine(recoverRoot, "mods", "delete.jar"));
+        string journal = Newtonsoft.Json.JsonConvert.SerializeObject(new {
+            Session = "crash-session", InstanceRoot = recoverRoot, Phase = "installing",
+            StageDirectory = Path.Combine(recoverRoot, ".pcl-update", "stage", "crash-session"),
+            ManifestTemp = Path.Combine(work, "manifest.json"),
+            Operations = new object[] {
+                new { RelativePath = "mods/a.jar", Kind = "Modify", OriginalExisted = true, State = "Installed", BackupRelative = "backup/mods/a.jar" },
+                new { RelativePath = "mods/new.jar", Kind = "Add", OriginalExisted = false, State = "Installed", BackupRelative = "" },
+                new { RelativePath = "mods/delete.jar", Kind = "Delete", OriginalExisted = true, State = "Deleted", BackupRelative = "backup/mods/delete.jar" }
+            }
+        });
+        File.WriteAllText(Path.Combine(work, "journal.json"), journal);
+        var warnings = UpdateApplier.Recover(recoverRoot);
+        Check(File.ReadAllText(Path.Combine(recoverRoot, "mods", "a.jar")) == "OLD_A", "recover restore modified");
+        Check(!File.Exists(Path.Combine(recoverRoot, "mods", "new.jar")), "recover remove added");
+        Check(File.ReadAllText(Path.Combine(recoverRoot, "mods", "delete.jar")) == "OLD_DEL", "recover restore deleted");
+        Check(!Directory.Exists(work), "recover clean work dir");
+        Check(warnings.Count > 0, "recover reports rollback warning");
+    } finally { Clean(recoverRoot); }
+
+    string installedRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(Path.Combine(installedRoot, "mods"));
+        File.WriteAllText(Path.Combine(installedRoot, "mods", "a.jar"), "NEW_A");
+        string work = Path.Combine(installedRoot, ".pcl-update", "work", "installed-session");
+        Directory.CreateDirectory(work);
+        string manifestTemp = Path.Combine(work, "manifest.json");
+        File.WriteAllText(manifestTemp, "{\"schema\":\"1\",\"files\":{\"mods/a.jar\":{\"sha1\":\"0000000000000000000000000000000000000000\",\"size\":5}}}");
+        string journal = Newtonsoft.Json.JsonConvert.SerializeObject(new {
+            Session = "installed-session", InstanceRoot = installedRoot, Phase = "installed",
+            StageDirectory = Path.Combine(installedRoot, ".pcl-update", "stage", "installed-session"),
+            ManifestTemp = manifestTemp,
+            Operations = new object[] { new { RelativePath = "mods/a.jar", Kind = "Modify", OriginalExisted = true, State = "Installed", BackupRelative = "backup/mods/a.jar" } }
+        });
+        File.WriteAllText(Path.Combine(work, "journal.json"), journal);
+        var warnings = UpdateApplier.Recover(installedRoot);
+        Check(File.Exists(Path.Combine(installedRoot, ".pcl-update", "manifest.json")), "recover commits installed manifest");
+        Check(!Directory.Exists(work), "recover cleans committed work");
+        Check(warnings.Count > 0, "recover reports forward commit warning");
+    } finally { Clean(installedRoot); }
+
+    string badJournalRoot = NewRoot();
+    try {
+        string work = Path.Combine(badJournalRoot, ".pcl-update", "work", "evil");
+        Directory.CreateDirectory(work);
+        File.WriteAllText(Path.Combine(badJournalRoot, "outside.json"), "OUTSIDE");
+        string journal = Newtonsoft.Json.JsonConvert.SerializeObject(new {
+            Session = "evil", InstanceRoot = badJournalRoot, Phase = "installed",
+            StageDirectory = Path.Combine(badJournalRoot, ".pcl-update", "stage", "evil"),
+            ManifestTemp = Path.Combine(badJournalRoot, "outside.json"),
+            Operations = new object[0]
+        });
+        File.WriteAllText(Path.Combine(work, "journal.json"), journal);
+        var warnings = UpdateApplier.Recover(badJournalRoot);
+        Check(!File.Exists(Path.Combine(badJournalRoot, ".pcl-update", "manifest.json")), "recover rejects external manifest path");
+        Check(warnings.Count > 0, "recover reports invalid journal");
+    } finally { Clean(badJournalRoot); }
+}
+
+Console.WriteLine($"ALL PASSED {passed}");

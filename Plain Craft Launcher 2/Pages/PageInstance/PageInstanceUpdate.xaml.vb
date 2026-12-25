@@ -52,7 +52,7 @@ Public Class PageInstanceUpdate
         If Pending Is Nothing Then Return
         If PageInstanceLeft.Instance Is Nothing OrElse
            Not PathUtils.IsSame(Pending.Instance.PathVersion, PageInstanceLeft.Instance.PathVersion) Then
-            Hint("目标版本已切换，已取消这次更新包选择。", HintType.Yellow)
+            Hint("目标版本已切换，已取消这次更新包选择。", HintType.Red)
             Return
         End If
         StartAnalysis(Pending)
@@ -530,7 +530,7 @@ Public Class PageInstanceUpdate
     Private Sub BtnApply_Click(sender As Object, e As EventArgs) Handles BtnApply.Click
         If _session Is Nothing OrElse _session.Plan Is Nothing Then Return
         If BuildLoader.State = LoadState.Loading Then
-            Hint("请等待更新策略重新计算完成。", HintType.Yellow)
+            Hint("请等待更新策略重新计算完成。", HintType.Red)
             Return
         End If
         Dim Session = _session
