@@ -31,6 +31,7 @@ Public Class UpdateSession
     Public Property LastReport As ApplyReport
     ''' <summary>应用任务运行期间由任务持有生命周期，切换页面不得提前释放更新包。</summary>
     Public Property KeepAlive As Boolean = False
+    Private _disposed As Boolean
 
     Public Sub New(Request As UpdateRequest, Package As UpdatePackage, Policies As UpdatePolicySet, Plan As UpdatePlan)
         Me.Request = Request
@@ -41,6 +42,8 @@ Public Class UpdateSession
     End Sub
 
     Public Sub Dispose() Implements IDisposable.Dispose
+        If _disposed Then Return
+        _disposed = True
         Try
             If Plan IsNot Nothing Then UpdateStager.ClearStage(Plan)
         Catch

@@ -265,6 +265,23 @@ Public Class PageInstanceUpdate
         SetStatus($"{Session.Instance.Name} 的更新正在后台应用；完成前不能查看或开始其它更新。", MyHint.Themes.Blue, True)
     End Sub
 
+    ''' <summary>回到正在应用更新的版本时，恢复进度、日志卡与取消状态。</summary>
+    Private Sub RestoreKeepAliveUi()
+        If _session Is Nothing OrElse Not _session.KeepAlive Then Return
+        LabPlanStatus.Text = "更新正在后台应用，完成后会自动刷新当前版本。"
+        BtnApply.IsEnabled = False
+        If _runLog IsNot Nothing Then CardUpdateLog.Visibility = Visibility.Visible
+        If _applyLoader IsNot Nothing Then
+            CardApplyStatus.Visibility = Visibility.Visible
+            LoadApplying.State = _applyLoader
+            BtnCancelApplying.IsEnabled = _applyLoader.State = LoadState.Loading AndAlso Not _cancelRequested
+            If _applyLoader.State = LoadState.Loading Then
+                EnsureApplyProgressTimer()
+                _applyProgressTimer.Start()
+            End If
+        End If
+    End Sub
+
     Private Sub BtnCancelApplying_Click(sender As Object, e As EventArgs) Handles BtnCancelApplying.Click
         If _applyLoader Is Nothing OrElse _applyLoader.State <> LoadState.Loading Then Return
         If _cancelRequested Then Return
@@ -347,17 +364,7 @@ Public Class PageInstanceUpdate
         If _request IsNot Nothing AndAlso Not IsAnalyzing AndAlso _session IsNot Nothing Then
             ShowPlan(False)
             If _session.KeepAlive Then
-                LabPlanStatus.Text = "更新正在后台应用，完成后会自动刷新当前版本。"
-                BtnApply.IsEnabled = False
-                If _applyLoader IsNot Nothing Then
-                    CardApplyStatus.Visibility = Visibility.Visible
-                    LoadApplying.State = _applyLoader
-                    BtnCancelApplying.IsEnabled = _applyLoader.State = LoadState.Loading AndAlso Not _cancelRequested
-                    If _applyLoader.State = LoadState.Loading Then
-                        EnsureApplyProgressTimer()
-                        _applyProgressTimer.Start()
-                    End If
-                End If
+                RestoreKeepAliveUi()
             Else
                 ' 页面隐藏期间本地文件可能被其他任务修改；回来时按当前文件重新比较，并保留用户策略。
                 StartPolicyRebuild()
@@ -669,8 +676,7 @@ Public Class PageInstanceUpdate
         ElseIf _session IsNot Nothing Then
             If _session.KeepAlive Then
                 ShowPlan(False)
-                LabPlanStatus.Text = "更新正在后台应用，完成后会自动刷新当前版本。"
-                BtnApply.IsEnabled = False
+                RestoreKeepAliveUi()
             Else
                 ' 刷新重新比较当前文件，但保留用户调整过的策略；只有“重新分析更新包”才回到默认策略。
                 StartPolicyRebuild()

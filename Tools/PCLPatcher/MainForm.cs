@@ -300,8 +300,8 @@ namespace PCLPatcher
         {
             try
             {
+                _service.VerifyBackupRoot();
                 string root = _service.BackupRoot;
-                Directory.CreateDirectory(root);
                 System.Diagnostics.Process.Start("explorer.exe", "\"" + root + "\"");
             }
             catch (Exception ex)

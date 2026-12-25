@@ -528,9 +528,10 @@ namespace PCLPatcher
             DirectorySecurity security = info.GetAccessControl();
             SecurityIdentifier admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
             SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            SecurityIdentifier trustedInstaller = new SecurityIdentifier("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
             IdentityReference owner = security.GetOwner(typeof(SecurityIdentifier));
-            if (owner == null || (!owner.Equals(admins) && !owner.Equals(system)))
-                throw new PatcherException("管理员备份目录已存在且不属于 Administrators/SYSTEM，拒绝使用：" + directory);
+            if (owner == null || (!owner.Equals(admins) && !owner.Equals(system) && !owner.Equals(trustedInstaller)))
+                throw new PatcherException("管理员备份目录已存在且不属于受信任主体，拒绝使用：" + directory);
             FileSystemRights writeBits = FileSystemRights.WriteData | FileSystemRights.AppendData |
                 FileSystemRights.WriteExtendedAttributes | FileSystemRights.WriteAttributes |
                 FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
@@ -538,7 +539,10 @@ namespace PCLPatcher
             foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
             {
                 if (rule.AccessControlType != AccessControlType.Allow) continue;
-                if (rule.IdentityReference.Equals(admins) || rule.IdentityReference.Equals(system)) continue;
+                // Program Files 下新目录会继承 TrustedInstaller/CREATOR OWNER 等系统规则；
+                // 后续 Protect 会关闭继承、清空显式规则并重建，仅拒绝原有的显式非管理员写权限。
+                if (rule.IsInherited) continue;
+                if (rule.IdentityReference.Equals(admins) || rule.IdentityReference.Equals(system) || rule.IdentityReference.Equals(trustedInstaller)) continue;
                 if ((rule.FileSystemRights & writeBits) != 0)
                     throw new PatcherException("管理员备份目录已存在且包含非管理员写入权限，拒绝使用：" + directory);
             }
@@ -895,6 +899,10 @@ namespace PCLPatcher
                 if (!string.IsNullOrEmpty(programFiles) &&
                     systemService.BackupRoot.StartsWith(programFiles.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
                 {
+                    // 模拟用户已经放置了 %ProgramFiles%\PCLPatcher（目录带有系统继承 ACE），
+                    // 验证工具能接管并收紧，而不是误判自己创建的保护根或直接失败。
+                    Directory.CreateDirectory(Path.GetDirectoryName(systemService.BackupRoot));
+                    systemService.VerifyBackupRoot();
                     systemService.VerifyBackupRoot();
                     log("管理员备份根保护自测通过：" + systemService.BackupRoot);
                 }
