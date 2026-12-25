@@ -185,8 +185,8 @@ Public Class PageInstanceUpdate
         BtnRefreshPlan.IsEnabled = True
         BtnCancel.IsEnabled = True
         BtnCancelApplying.IsEnabled = True
-        BtnSelectFile.IsEnabled = Not Session.KeepAlive AndAlso PageInstanceLeft.Instance IsNot Nothing
-        BtnOnline.IsEnabled = Not Session.KeepAlive AndAlso PageInstanceLeft.Instance IsNot Nothing
+        BtnSelectFile.IsEnabled = _session IsNot Nothing AndAlso Not _session.KeepAlive AndAlso PageInstanceLeft.Instance IsNot Nothing
+        BtnOnline.IsEnabled = _session IsNot Nothing AndAlso Not _session.KeepAlive AndAlso PageInstanceLeft.Instance IsNot Nothing
         BtnClearSelection.IsEnabled = True
         BtnApply.IsEnabled = _session IsNot Nothing AndAlso _session.Plan IsNot Nothing AndAlso _session.Plan.CanApply AndAlso
                              (_session.Plan.AddCount + _session.Plan.ModifyCount + _session.Plan.DeleteCount) > 0 AndAlso

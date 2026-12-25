@@ -361,15 +361,15 @@ Public Class PageOtherLog
         BtnOpenLog.IsEnabled = WatcherSource OrElse File.Exists(SourcePath)
 
         If WatcherSource Then
-            Dim Key = "watcher:" & SourcePath
-            If Not Force AndAlso Key = _lastKey AndAlso TextLog.Text = _lastText Then Return
+            Dim WatcherKey = "watcher:" & SourcePath
+            If Not Force AndAlso WatcherKey = _lastKey AndAlso TextLog.Text = _lastText Then Return
             Dim Lines As String() = {}
             Try
                 If McLaunchWatcher IsNot Nothing Then Lines = McLaunchWatcher.LatestLog.ToArray()
             Catch
             End Try
             Dim Text = String.Join(vbCrLf, Lines)
-            SetLogText(Text, Key, -1, Date.MinValue, Force)
+            SetLogText(Text, WatcherKey, -1, Date.MinValue, Force)
             LabLogPath.Text = If(String.IsNullOrEmpty(InstanceName), "", InstanceName & " · ") & SourceLabel & " · " & SourcePath
             LabLogHint.Text = "来自启动监视器的内存缓冲（最近 500 行）；完整游戏日志请查看 logs\latest.log。"
             Return
