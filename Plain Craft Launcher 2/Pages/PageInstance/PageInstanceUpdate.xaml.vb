@@ -10,6 +10,7 @@ Public Class PageInstanceUpdate
     Private _session As UpdateSession
     Private _request As UpdateRequest
     Private _successMessage As String
+    Private _successPath As String
     Private _updatingPolicyUi As Boolean
     Private _rebuildRequested As Boolean
     Private _loadersReady As Boolean
@@ -59,22 +60,36 @@ Public Class PageInstanceUpdate
         StartAnalysis(Pending)
     End Sub
 
-    Public Sub OnUpdateSuccess(NewInstance As McInstance, Report As ApplyReport)
+    Public Sub OnUpdateSuccess(NewInstance As McInstance, Report As ApplyReport, CompletedSession As UpdateSession)
+        If CompletedSession IsNot Nothing Then CompletedSession.KeepAlive = False
+        If _session IsNot Nothing AndAlso _session Is CompletedSession Then
+            DisposeSessionSafe(_session)
+            _session = Nothing
+        End If
+        If _request IsNot Nothing AndAlso PathUtils.IsSame(_request.Instance.PathVersion, NewInstance.PathVersion) Then _request = Nothing
         Dim Message As String
         If Report Is Nothing Then
             Message = $"{NewInstance.Name} 的整合包更新已完成。"
         Else
             Message = $"{NewInstance.Name} 的整合包更新已完成：新增 {Report.Added}，覆盖 {Report.Modified}，删除 {Report.Deleted}，跳过 {Report.Skipped}。"
         End If
-        _successMessage = Message
-        _request = Nothing
-        If _session IsNot Nothing Then
-            DisposeSessionSafe(_session)
-            _session = Nothing
+        '共享的更新页可能正在为另一个版本分析或显示计划；不要把 A 的成功提示显示到 B 上。
+        If PageInstanceLeft.Instance Is Nothing OrElse Not PathUtils.IsSame(PageInstanceLeft.Instance.PathVersion, NewInstance.PathVersion) OrElse
+           _session IsNot Nothing OrElse _request IsNot Nothing Then
+            Hint($"{NewInstance.Name} 的整合包更新完成！", HintType.Green)
+            Return
         End If
-        ModPackUpdate.ClearPending()
+        _successMessage = Message
+        _successPath = NewInstance.PathVersion
         If IsVisible Then ShowIdle()
         Hint("整合包更新完成！", HintType.Green)
+    End Sub
+
+    ''' <summary>应用任务结束后释放生命周期；若页面仍持有该会话（失败后重试），保留给页面。</summary>
+    Public Sub ReleaseApplyingSession(Session As UpdateSession)
+        If Session Is Nothing Then Return
+        Session.KeepAlive = False
+        If _session IsNot Session Then Session.Dispose()
     End Sub
 
     Private Sub SyncCurrentInstance()
@@ -91,7 +106,10 @@ Public Class PageInstanceUpdate
 
     Private Sub StartAnalysis(Request As UpdateRequest)
         If Request Is Nothing Then Return
-        _successMessage = ""
+        If String.IsNullOrEmpty(_successPath) OrElse PathUtils.IsSame(_successPath, Request.Instance.PathVersion) Then
+            _successMessage = ""
+            _successPath = Nothing
+        End If
         _rebuildRequested = False
         If _session IsNot Nothing Then
             DisposeSessionSafe(_session)
@@ -211,6 +229,7 @@ Public Class PageInstanceUpdate
 
     Private Sub DisposeSessionSafe(Session As UpdateSession)
         If Session Is Nothing Then Return
+        If Session.KeepAlive Then Return
         If BuildLoader IsNot Nothing AndAlso BuildLoader.State = LoadState.Loading Then
             _pendingDisposals.Add(Session)
             Dim OldThread = BuildLoader.LastRunningThread
@@ -235,7 +254,11 @@ Public Class PageInstanceUpdate
     Private Sub ClearSelection(Optional ShowHint As Boolean = True, Optional ClearPendingRequest As Boolean = True)
         If ClearPendingRequest Then ModPackUpdate.ClearPending()
         _request = Nothing
-        _successMessage = ""
+        If String.IsNullOrEmpty(_successPath) OrElse PageInstanceLeft.Instance Is Nothing OrElse
+           PathUtils.IsSame(_successPath, PageInstanceLeft.Instance.PathVersion) Then
+            _successMessage = ""
+            _successPath = Nothing
+        End If
         _rebuildRequested = False
         If AnalyzeLoader IsNot Nothing AndAlso AnalyzeLoader.State = LoadState.Loading Then AnalyzeLoader.Cancel()
         If _session IsNot Nothing Then
@@ -268,7 +291,8 @@ Public Class PageInstanceUpdate
         BtnSelectFile.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
         BtnOnline.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
         LabInstance.Text = If(PageInstanceLeft.Instance Is Nothing, "尚未选择版本", "当前版本：" & PageInstanceLeft.Instance.Name)
-        If Not String.IsNullOrEmpty(_successMessage) Then
+        If Not String.IsNullOrEmpty(_successMessage) AndAlso Not String.IsNullOrEmpty(_successPath) AndAlso
+           PageInstanceLeft.Instance IsNot Nothing AndAlso PathUtils.IsSame(_successPath, PageInstanceLeft.Instance.PathVersion) Then
             SetStatus(_successMessage, MyHint.Themes.Blue, True)
         Else
             HintStatus.Visibility = Visibility.Collapsed
@@ -305,7 +329,8 @@ Public Class PageInstanceUpdate
 
         LabPackageTitle.Text = (If(String.IsNullOrEmpty(Info.DisplayName), "整合包更新", Info.DisplayName) & " " & If(String.IsNullOrEmpty(Info.Version), "", Info.Version)).Trim()
         Dim SourceName = If(String.IsNullOrEmpty(Info.SourcePlatform), "本地更新包", Info.SourcePlatform)
-        LabPackageMeta.Text = $"来源：{SourceName}    格式：{Session.Package.Format}    {Info.SourceFileName}"
+        Dim FormatText = If(Session.Package.Format = UpdatePackageFormat.Eapk2, "EAPK2", "ZIP")
+        LabPackageMeta.Text = $"来源：{SourceName}    格式：{FormatText}    {Info.SourceFileName}"
         If Info.Signed.HasValue AndAlso Info.Signed.Value Then
             HintSignature.Theme = MyHint.Themes.Blue
             HintSignature.Text = "完整性：更新包带有签名；应用前会校验全部内容，校验失败不会写入实例。"
@@ -396,7 +421,7 @@ Public Class PageInstanceUpdate
 
         BuildPolicyRows(Plan)
         If Plan.Policies.PathStrategies.Count > 0 Then
-            HintPathStrategies.Text = $"另有 {Plan.Policies.PathStrategies.Count} 条逐文件/子目录策略（例如 options.txt 保留键位）按包内推荐自动应用，不在此逐条显示。"
+            HintPathStrategies.Text = $"另有 {Plan.Policies.PathStrategies.Count} 条逐文件/子目录策略（例如 options.txt 保留键位）优先于目录策略应用，不在此逐条显示。"
             HintPathStrategies.Visibility = Visibility.Visible
         Else
             HintPathStrategies.Visibility = Visibility.Collapsed
@@ -646,11 +671,21 @@ Public Class PageInstanceUpdate
                 Select Case CurrentLoader.State
                     Case LoadState.Finished
                         Dim NewInstance = ReloadInstanceAfterUpdate(Session.Instance)
-                        FrmInstanceUpdate?.OnUpdateSuccess(NewInstance, Session.LastReport)
+                        If FrmInstanceUpdate Is Nothing Then
+                            Session.KeepAlive = False
+                            Session.Dispose()
+                        Else
+                            FrmInstanceUpdate.OnUpdateSuccess(NewInstance, Session.LastReport, Session)
+                            FrmInstanceUpdate.ReleaseApplyingSession(Session)
+                        End If
                     Case LoadState.Failed
+                        Session.KeepAlive = False
+                        If FrmInstanceUpdate Is Nothing Then Session.Dispose() Else FrmInstanceUpdate.ReleaseApplyingSession(Session)
                         MyMsgBox(If(CurrentLoader.Error Is Nothing, "未知错误", CurrentLoader.Error.GetDisplay(True)),
                             CurrentLoader.Name & "失败", IsWarn:=True)
                     Case LoadState.Canceled
+                        Session.KeepAlive = False
+                        If FrmInstanceUpdate Is Nothing Then Session.Dispose() Else FrmInstanceUpdate.ReleaseApplyingSession(Session)
                         Hint(CurrentLoader.Name & "已取消！", HintType.Blue)
                 End Select
             End Sub
@@ -661,7 +696,14 @@ Public Class PageInstanceUpdate
             Hint("该版本正在被其他任务占用，无法开始更新！", HintType.Red)
             Return
         End If
-        Worker.Start()
+        '从 Worker 启动起，页面切换不得提前释放更新包；任务结束后再由页面或任务释放。
+        Session.KeepAlive = True
+        Try
+            Worker.Start()
+        Catch
+            Session.KeepAlive = False
+            Throw
+        End Try
         LoaderTaskbarAdd(Loader)
         FrmMain.BtnExtraDownload.ShowRefresh()
         FrmMain.BtnExtraDownload.Ribble()

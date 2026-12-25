@@ -29,6 +29,8 @@ Public Class UpdateSession
     Public Property Policies As UpdatePolicySet
     Public Property Plan As UpdatePlan
     Public Property LastReport As ApplyReport
+    ''' <summary>应用任务运行期间由任务持有生命周期，切换页面不得提前释放更新包。</summary>
+    Public Property KeepAlive As Boolean = False
 
     Public Sub New(Request As UpdateRequest, Package As UpdatePackage, Policies As UpdatePolicySet, Plan As UpdatePlan)
         Me.Request = Request
@@ -65,6 +67,7 @@ Public Module ModPackUpdate
             Hint("该版本正在被修改，请稍后再试！", HintType.Red)
             Return
         End If
+        ClearPending()
         OnlineTarget = Instance
         RunInUi(
         Sub()
@@ -258,12 +261,12 @@ Public Module ModPackUpdate
             If Not FileUtils.Exists(CachePath) Then Throw New FileNotFoundException("地图缓存不存在，请重新计算更新计划", CachePath)
             Try
                 MapArchives.ExtractToDirectory(CachePath, SavesFolder, CancellationToken)
-            Catch
+            Catch ex As Exception
                 Try
                     File.Delete(CachePath)
                 Catch
                 End Try
-                Throw
+                Throw New Exception("地图解压失败，已清除缓存；请点击「重新计算」后再试：" & ex.Message, ex)
             End Try
             Progress?.Invoke((Index + 1) / Entries.Count)
         Next
