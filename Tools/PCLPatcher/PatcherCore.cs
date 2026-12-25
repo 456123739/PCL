@@ -460,6 +460,11 @@ namespace PCLPatcher
         public PayloadInfo Payload { get { return _payload; } }
         public string BackupRoot { get { return _backupRoot; } }
 
+        public void VerifyBackupRoot()
+        {
+            EnsureBackupRoot();
+        }
+
         public PatchService(PayloadInfo payload, string backupRoot = null)
         {
             _payload = payload;
@@ -885,6 +890,18 @@ namespace PCLPatcher
                 log("开始 PCLPatcher 自测");
                 PayloadInfo payload = PayloadStore.Load();
                 log("内置 PCL 版本：" + payload.Version + "，SHA256：" + payload.Sha256.Substring(0, 12) + "，大小：" + payload.Size);
+                PatchService systemService = new PatchService(payload);
+                string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                if (!string.IsNullOrEmpty(programFiles) &&
+                    systemService.BackupRoot.StartsWith(programFiles.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    systemService.VerifyBackupRoot();
+                    log("管理员备份根保护自测通过：" + systemService.BackupRoot);
+                }
+                else
+                {
+                    log("当前非管理员权限，跳过管理员备份根保护自测。");
+                }
                 TargetInfo target = TargetResolver.Resolve(input, log);
                 if (string.Equals(target.Sha256, payload.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new PatcherException("自测目标已经是内置版本，无法验证覆盖流程。");
