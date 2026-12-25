@@ -60,6 +60,15 @@
                     </StackPanel>
                 </local:MyCard>
 
+                <local:MyCard x:Name="CardDetails" Margin="0,0,0,15">
+                    <StackPanel Margin="22,18,22,19">
+                        <TextBlock Text="变更明细" FontSize="16" Foreground="{DynamicResource ColorBrush3}" />
+                        <TextBlock Text="列出本次新增、覆盖、删除与跳过的文件；内容一致的文件不在此列。" TextWrapping="Wrap" Margin="0,5,0,0" Foreground="{DynamicResource ColorBrush5}" />
+                        <local:MyTextBox x:Name="TextDetails" Margin="0,7,0,0" Height="170" IsReadOnly="True" TextWrapping="NoWrap" AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
+                    </StackPanel>
+                </local:MyCard>
+
                 <local:MyCard Margin="0,0,0,15">
                     <StackPanel Margin="22,18,22,19">
                         <TextBlock Text="更新策略" FontSize="16" Foreground="{DynamicResource ColorBrush3}" />

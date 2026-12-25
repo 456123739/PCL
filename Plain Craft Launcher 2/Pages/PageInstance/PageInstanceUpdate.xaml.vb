@@ -369,6 +369,31 @@ Public Class PageInstanceUpdate
             TextChangelog.Text = Info.Changelog
         End If
 
+        Dim DetailLines As New List(Of String)
+        Dim DetailShown = 0
+        Dim DetailTotal = 0
+        For Each Entry In Plan.Entries
+            If Entry.Change = PCLCS.IncrementalUpdate.UpdateChange.Unchanged Then Continue For
+            DetailTotal += 1
+            If DetailShown >= 1200 Then Continue For
+            Dim Label As String
+            Select Case Entry.Change
+                Case PCLCS.IncrementalUpdate.UpdateChange.Add : Label = "新增"
+                Case PCLCS.IncrementalUpdate.UpdateChange.Modify : Label = "覆盖"
+                Case PCLCS.IncrementalUpdate.UpdateChange.Delete : Label = "删除"
+                Case PCLCS.IncrementalUpdate.UpdateChange.Skip : Label = "跳过"
+                Case Else : Label = Entry.Change.ToString()
+            End Select
+            Dim StrategyText = " [" & UpdatePlanner.GetStrategyLabel(Entry.Strategy) & "]"
+            Dim ReasonText = If(String.IsNullOrEmpty(Entry.Reason), "", "  " & Entry.Reason)
+            DetailLines.Add($"{Label}  {Entry.RelativePath}{StrategyText}{ReasonText}")
+            DetailShown += 1
+        Next
+        If DetailLines.Count = 0 Then DetailLines.Add("没有需要变更的文件。")
+        If DetailTotal > DetailShown Then DetailLines.Add($"……仍有 {DetailTotal - DetailShown} 项未列出，请缩小勾选范围或按策略处理。")
+        TextDetails.Text = String.Join(vbCrLf, DetailLines)
+        CardDetails.Visibility = Visibility.Visible
+
         BuildPolicyRows(Plan)
         If Plan.Policies.PathStrategies.Count > 0 Then
             HintPathStrategies.Text = $"另有 {Plan.Policies.PathStrategies.Count} 条逐文件/子目录策略（例如 options.txt 保留键位）按包内推荐自动应用，不在此逐条显示。"
