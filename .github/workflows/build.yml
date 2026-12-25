@@ -3,10 +3,14 @@ on:
   push:
     paths:
       - 'Plain Craft Launcher 2/**'
+      - 'PCLCS/**'
+      - 'tests/IncrementalUpdate/**'
       - '.github/workflows/**'
   pull_request:
     paths:
       - 'Plain Craft Launcher 2/**'
+      - 'PCLCS/**'
+      - 'tests/IncrementalUpdate/**'
       - '.github/workflows/**'
   workflow_dispatch:
 
@@ -56,8 +60,22 @@ jobs:
         (gc "Plain Craft Launcher 2\Modules\ModSecret.vb") -replace 'Public CurseForgeAPIKey As String = If(Environment.GetEnvironmentVariable("PCL_CURSEFORGE_API_KEY"), "")', 'Public CurseForgeAPIKey As String = If(Environment.GetEnvironmentVariable("PCL_CURSEFORGE_API_KEY"), "${{ secrets.CURSEFORGE_API_KEY }}")' | Out-File "Plain Craft Launcher 2\Modules\ModSecret.vb"
         (gc "Plain Craft Launcher 2\Modules\Base\ModBase.vb") -replace 'Public Const CommitHash As String = ""', 'Public Const CommitHash As String = "${{ github.sha }}"' | Out-File "Plain Craft Launcher 2\Modules\Base\ModBase.vb"
         
+    - name: Setup .NET 9 for Core Tests
+      if: matrix.configuration == 'Release'
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 9.0.x
+
     - name: Restore NuGet Packages
       run: dotnet restore PCLCS\PCLCS.csproj
+
+    - name: Run Incremental Update Tests
+      if: matrix.configuration == 'Release'
+      shell: pwsh
+      env:
+        PCL_ZSTD_LIB: ${{ github.workspace }}\Plain Craft Launcher 2\Resources\libzstd64.dll
+        PCL_ZLIB_LIB: ${{ github.workspace }}\Plain Craft Launcher 2\Resources\zlib1_64.dll
+      run: dotnet run --project tests\IncrementalUpdate\IncrementalUpdate.Tests.csproj -- tests\IncrementalUpdate\fixtures
 
     - name: Build
       run: msbuild "Plain Craft Launcher 2\Plain Craft Launcher 2.vbproj" -p:Configuration=${{ matrix.configuration }}

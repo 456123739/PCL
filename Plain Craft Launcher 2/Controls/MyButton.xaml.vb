@@ -1,3 +1,4 @@
+Imports System.Windows.Automation
 Imports System.Windows.Markup
 
 <ContentProperty("Inlines")>
@@ -23,7 +24,10 @@ Public Class MyButton
     End Property '显示文本
     Public Shared ReadOnly TextProperty As DependencyProperty = DependencyProperty.Register("Text", GetType(String), GetType(MyButton), New PropertyMetadata(New PropertyChangedCallback(
     Sub(sender As DependencyObject, e As DependencyPropertyChangedEventArgs)
-        If sender IsNot Nothing Then CType(sender, MyButton).LabText.Text = e.NewValue
+        If sender IsNot Nothing Then
+            CType(sender, MyButton).LabText.Text = e.NewValue
+            AutomationProperties.SetName(CType(sender, MyButton), If(e.NewValue Is Nothing, "", e.NewValue.ToString()))
+        End If
     End Sub)))
     Public Property TextPadding As Thickness
         Get
@@ -171,6 +175,22 @@ Public Class MyButton
         If Not IsMouseDown Then Return
         IsMouseDown = False
         AniStart(AaScaleTransform(PanFore, 1 - CType(PanFore.RenderTransform, ScaleTransform).ScaleX, 800,, New AniEaseOutFluent(AniEasePower.Strong)), "MyButton Scale " & Uuid)
+    End Sub
+
+    Private Sub Button_KeyDown(sender As Object, e As KeyEventArgs) Handles Me.KeyDown
+        If e.IsRepeat OrElse (e.Key <> Key.Space AndAlso e.Key <> Key.Enter) Then Return
+        e.Handled = True
+        Logger.Info($"键盘按下按钮：{Text}")
+        RaiseEvent Click(sender, New MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left))
+        RaiseCustomEvent()
+    End Sub
+
+    Private Sub Button_GotFocus() Handles Me.GotFocus
+        PanBack.SetResourceReference(Border.BorderBrushProperty, "ColorBrush3")
+    End Sub
+
+    Private Sub Button_LostFocus() Handles Me.LostFocus
+        PanBack.SetResourceReference(Border.BorderBrushProperty, "ColorBrushSemiTransparent")
     End Sub
 
 End Class

@@ -146,6 +146,8 @@ public sealed class UpdatePackageInfo {
     public string ExpectedPackageHash { get; set; } = "";
     public string ExpectedPackageHashAlgorithm { get; set; } = "";
     public bool PackageHashVerified { get; set; }
+    /// <summary>在线包是否通过 HTTP Range 读取；该模式不下载整包，因而不能校验整包哈希。</summary>
+    public bool UsedRangeReads { get; set; }
     public long PackageSize { get; set; }
     public string Name { get; set; } = "";
     public string GameVersion { get; set; } = "";
@@ -263,6 +265,8 @@ public sealed class UpdatePlan {
     public int MergeKeyCount { get; set; }
     public int UserModifiedCount { get; set; }
     public List<string> PackageEntryNames { get; set; } = new();
+    /// <summary>允许地图覆盖时，计划阶段现有 saves 文件的 SHA1；用于拒绝覆盖计划后新增或修改的存档。</summary>
+    public Dictionary<string, string> MapLocalSha1 { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>完成更新后保存到实例的清单。</summary>

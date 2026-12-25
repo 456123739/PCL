@@ -1,3 +1,4 @@
+Imports System.Windows.Automation
 Imports PCLCS.IncrementalUpdate
 
 Public Class PageInstanceUpdate
@@ -23,6 +24,7 @@ Public Class PageInstanceUpdate
     Private Sub PageInstanceUpdate_Initialized(sender As Object, e As EventArgs) Handles Me.Initialized
         BuildLoader = New LoaderTask(Of PlanBuildInput, UpdatePlan)("重新计算更新计划", AddressOf BuildWorker)
         AddHandler BuildLoader.OnStateChangedUi, AddressOf BuildStateChanged
+        LoadRebuilding.State = BuildLoader
         AddHandler CheckInitialDelete.Change, AddressOf InitialDeleteChanged
         AddHandler CheckMapExtract.Change, AddressOf MapExtractChanged
         _loadersReady = True
@@ -209,6 +211,7 @@ Public Class PageInstanceUpdate
         Dim Task = CType(Loader, LoaderTask(Of PlanBuildInput, UpdatePlan))
         Dim Input = Task.Input
         Dim IsCurrent = Input IsNot Nothing AndAlso Input.Session Is _session AndAlso _session IsNot Nothing
+        LoadRebuilding.Visibility = If(NewState = LoadState.Loading, Visibility.Visible, Visibility.Collapsed)
         Select Case NewState
             Case LoadState.Loading
                 If IsCurrent Then
@@ -322,6 +325,7 @@ Public Class PageInstanceUpdate
         BtnSelectFile.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
         BtnOnline.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
         LabInstance.Text = If(PageInstanceLeft.Instance Is Nothing, "尚未选择版本", "当前版本：" & PageInstanceLeft.Instance.Name)
+        LabInstance.ToolTip = LabInstance.Text
         If Not String.IsNullOrEmpty(_successMessage) AndAlso Not String.IsNullOrEmpty(_successPath) AndAlso
            PageInstanceLeft.Instance IsNot Nothing AndAlso PathUtils.IsSame(_successPath, PageInstanceLeft.Instance.PathVersion) Then
             SetStatus(_successMessage, MyHint.Themes.Blue, True)
@@ -357,6 +361,7 @@ Public Class PageInstanceUpdate
         BtnSelectFile.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
         BtnOnline.IsEnabled = PageInstanceLeft.Instance IsNot Nothing
         LabInstance.Text = If(PageInstanceLeft.Instance Is Nothing, "当前版本：" & Instance.Name, "当前版本：" & PageInstanceLeft.Instance.Name)
+        LabInstance.ToolTip = LabInstance.Text
 
         LabPackageTitle.Text = (If(String.IsNullOrEmpty(Info.DisplayName), "整合包更新", Info.DisplayName) & " " & If(String.IsNullOrEmpty(Info.Version), "", Info.Version)).Trim()
         Dim SourceName = If(String.IsNullOrEmpty(Info.SourcePlatform), "本地更新包", Info.SourcePlatform)
@@ -370,6 +375,7 @@ Public Class PageInstanceUpdate
             HintSignature.Text = "完整性：更新包未签名，只能校验文件哈希与压缩包 CRC，无法验证发布者身份。"
         End If
         HintSignature.Visibility = Visibility.Visible
+        HintRemoteIntegrity.Visibility = If(Info.UsedRangeReads, Visibility.Visible, Visibility.Collapsed)
 
         Dim CurrentVersion = If(Instance.Version Is Nothing, "", Instance.Version.VanillaName)
         Dim GameMismatch = Not String.IsNullOrEmpty(Info.GameVersion) AndAlso Not String.IsNullOrEmpty(CurrentVersion) AndAlso
@@ -393,8 +399,8 @@ Public Class PageInstanceUpdate
         End If
 
         LabSummary.Text = $"新增 {Plan.AddCount} · 覆盖 {Plan.ModifyCount} · 删除 {Plan.DeleteCount} · 不变 {Plan.UnchangedCount} · 跳过 {Plan.SkipCount}"
-        LabSize.Text = $"需要下载 {StringUtils.FormatByteSize(Plan.DownloadBytes)} · 包内读取 {StringUtils.FormatByteSize(Plan.PackageReadBytes)}"
-        LabPackageBytes.Text = $"预计写入 {StringUtils.FormatByteSize(Plan.WriteBytes)} · 预计删除 {StringUtils.FormatByteSize(Plan.DeleteBytes)}"
+        LabSize.Text = $"变更目标下载 {StringUtils.FormatByteSize(Plan.DownloadBytes)} · 变更目标包内读取 {StringUtils.FormatByteSize(Plan.PackageReadBytes)}"
+        LabPackageBytes.Text = $"变更目标写入 {StringUtils.FormatByteSize(Plan.WriteBytes)} · 变更目标删除 {StringUtils.FormatByteSize(Plan.DeleteBytes)}（验签与地图解压的额外读写另计）"
         If Plan.Errors.Count > 0 Then
             HintErrors.Text = "无法应用：" & String.Join("；", Plan.Errors.Take(3))
             HintErrors.Visibility = Visibility.Visible
@@ -452,10 +458,10 @@ Public Class PageInstanceUpdate
         Next
         If ChangedMapArchives.Count > 0 Then
             Dim MapSavesGroup As PolicyGroup = Nothing
-            Dim MapSavesEnabled = Plan.Policies.Groups.TryGetValue("saves", MapSavesGroup) AndAlso MapSavesGroup.Enabled
+            Dim MapSavesEnabled = Session.Policies.Groups.TryGetValue("saves", MapSavesGroup) AndAlso MapSavesGroup.Enabled
             For Each MapEntry In ChangedMapArchives
                 Dim MapMode As String
-                If Not Plan.Policies.MapExtract Then
+                If Not Session.Policies.MapExtract Then
                     MapMode = "已关闭解压，仅保留缓存"
                 ElseIf Not MapSavesEnabled Then
                     MapMode = "存档策略未启用，仅保留缓存"
@@ -472,22 +478,27 @@ Public Class PageInstanceUpdate
         TextDetails.Text = String.Join(vbCrLf, DetailLines)
         CardDetails.Visibility = Visibility.Visible
 
-        BuildPolicyRows(Plan)
+        BuildPolicyRows(Session.Policies)
         _updatingPolicyUi = True
         PanInitialDelete.Visibility = If(Plan.HasPreviousManifest, Visibility.Collapsed, Visibility.Visible)
-        CheckInitialDelete.Checked = Plan.Policies.AllowInitialDelete
+        CheckInitialDelete.Checked = Session.Policies.AllowInitialDelete
         PanMapExtract.Visibility = If(ChangedMapArchives.Count > 0, Visibility.Visible, Visibility.Collapsed)
-        CheckMapExtract.Checked = Plan.Policies.MapExtract
+        CheckMapExtract.Checked = Session.Policies.MapExtract
         _updatingPolicyUi = False
-        If Plan.Policies.PathStrategies.Count > 0 Then
-            HintPathStrategies.Text = $"另有 {Plan.Policies.PathStrategies.Count} 条逐文件/子目录策略（例如 options.txt 保留键位）优先于目录策略应用，不在此逐条显示。"
+        If Session.Policies.PathStrategies.Count > 0 Then
+            HintPathStrategies.Text = $"另有 {Session.Policies.PathStrategies.Count} 条逐文件/子目录策略（例如 options.txt 保留键位）优先于目录策略应用，不在此逐条显示。"
             HintPathStrategies.Visibility = Visibility.Visible
         Else
             HintPathStrategies.Visibility = Visibility.Collapsed
         End If
 
-        BtnApply.IsEnabled = Plan.CanApply AndAlso (Plan.AddCount + Plan.ModifyCount + Plan.DeleteCount) > 0
-        If Plan.CanApply AndAlso (Plan.AddCount + Plan.ModifyCount + Plan.DeleteCount) = 0 Then
+        BtnApply.IsEnabled = Plan.CanApply AndAlso (Plan.AddCount + Plan.ModifyCount + Plan.DeleteCount) > 0 AndAlso
+                             BuildLoader.State <> LoadState.Loading AndAlso Not Session.KeepAlive
+        If Session.KeepAlive Then
+            LabPlanStatus.Text = "更新正在后台应用，完成后会自动刷新当前版本。"
+        ElseIf BuildLoader.State = LoadState.Loading Then
+            LabPlanStatus.Text = "正在按最新策略重新计算，完成前不能应用旧计划。"
+        ElseIf Plan.CanApply AndAlso (Plan.AddCount + Plan.ModifyCount + Plan.DeleteCount) = 0 Then
             LabPlanStatus.Text = "当前已是最新内容，没有需要写入的文件。"
         ElseIf Plan.Errors.Count > 0 Then
             LabPlanStatus.Text = $"存在 {Plan.Errors.Count} 项错误，不能应用。"
@@ -497,22 +508,26 @@ Public Class PageInstanceUpdate
         If ScrollToTop Then PanBack.ScrollToHome()
     End Sub
 
-    Private Sub BuildPolicyRows(Plan As UpdatePlan)
+    Private Sub BuildPolicyRows(Policies As UpdatePolicySet)
         _updatingPolicyUi = True
         PanPolicies.Children.Clear()
-        For Each Group In Plan.Policies.Groups.Values.OrderBy(Function(G) GroupSortOrder(G.Key)).ThenBy(Function(G) G.Key).ToList()
+        For Each Group In Policies.Groups.Values.OrderBy(Function(G) GroupSortOrder(G.Key)).ThenBy(Function(G) G.Key).ToList()
             Dim CurrentCheck As New MyCheckBox With {
                 .Text = GroupTitle(Group.Key),
                 .Checked = Group.Enabled,
                 .VerticalAlignment = VerticalAlignment.Center,
-                .Margin = New Thickness(0, 0, 8, 0)
+                .Margin = New Thickness(0, 0, 8, 0),
+                .ToolTip = GroupTitle(Group.Key)
             }
+            CurrentCheck.LabText.TextWrapping = TextWrapping.Wrap
             Dim CurrentCombo As New MyComboBox With {
                 .Width = 170,
                 .Height = 28,
                 .HorizontalAlignment = HorizontalAlignment.Right,
-                .VerticalAlignment = VerticalAlignment.Center
+                .VerticalAlignment = VerticalAlignment.Center,
+                .ToolTip = GroupTitle(Group.Key) & " 更新策略"
             }
+            AutomationProperties.SetName(CurrentCombo, GroupTitle(Group.Key) & " 更新策略")
             Dim Strategies = UpdatePlanner.GetStrategyList(Group.Key).ToList()
             If Not Strategies.Contains(Group.Strategy) Then Strategies.Add(Group.Strategy)
             Dim SelectedIndex = 0
@@ -542,6 +557,7 @@ Public Class PageInstanceUpdate
                 CurrentGroup.Enabled = CurrentCheck.Checked
                 StartPolicyRebuild()
             End Sub
+            Dim PolicyDirty As Boolean = False
             AddHandler CurrentCombo.SelectionChanged,
             Sub(Sender As Object, E As SelectionChangedEventArgs)
                 If _updatingPolicyUi OrElse _session Is Nothing Then Return
@@ -552,6 +568,23 @@ Public Class PageInstanceUpdate
                 Dim CurrentGroup As PolicyGroup = Nothing
                 If Not _session.Policies.Groups.TryGetValue(GroupKey, CurrentGroup) Then Return
                 CurrentGroup.Strategy = SelectedStrategy
+                PolicyDirty = True
+                '下拉展开或键盘仍聚焦时不要销毁控件；关闭下拉或离开焦点后统一重算。
+                If Not CurrentCombo.IsDropDownOpen AndAlso Not CurrentCombo.IsKeyboardFocusWithin Then
+                    PolicyDirty = False
+                    StartPolicyRebuild()
+                End If
+            End Sub
+            AddHandler CurrentCombo.DropDownClosed,
+            Sub()
+                If Not PolicyDirty Then Return
+                PolicyDirty = False
+                StartPolicyRebuild()
+            End Sub
+            AddHandler CurrentCombo.LostFocus,
+            Sub()
+                If Not PolicyDirty OrElse CurrentCombo.IsDropDownOpen Then Return
+                PolicyDirty = False
                 StartPolicyRebuild()
             End Sub
         Next
@@ -656,6 +689,7 @@ Public Class PageInstanceUpdate
         If BuildLoader.State = LoadState.Loading Then
             _rebuildRequested = True
             LabPlanStatus.Text = "正在重新计算，完成后会按最新策略再计算一次…"
+            BtnApply.IsEnabled = False
             Return
         End If
         _rebuildRequested = False
@@ -720,6 +754,40 @@ Public Class PageInstanceUpdate
         ClearSelection(True)
     End Sub
 
+    Private Sub BtnDiagnostics_Click(sender As Object, e As EventArgs) Handles BtnDiagnostics.Click
+        If _session Is Nothing OrElse _session.Plan Is Nothing Then Return
+        Try
+            Dim Plan = _session.Plan
+            Dim Text As New System.Text.StringBuilder()
+            Text.AppendLine("PCL 整合包增量更新完整诊断")
+            Text.AppendLine($"实例：{_session.Instance.Name}")
+            Text.AppendLine($"更新包：{_session.Package.Info.DisplayName} {_session.Package.Info.Version}")
+            Text.AppendLine($"新增 {Plan.AddCount}，覆盖 {Plan.ModifyCount}，删除 {Plan.DeleteCount}，跳过 {Plan.SkipCount}，不变 {Plan.UnchangedCount}")
+            Text.AppendLine()
+            Text.AppendLine("【全部错误】")
+            If Plan.Errors.Count = 0 Then Text.AppendLine("（无）")
+            For Each Item In Plan.Errors
+                Text.AppendLine(Item)
+            Next
+            Text.AppendLine()
+            Text.AppendLine("【全部警告】")
+            If Plan.Warnings.Count = 0 Then Text.AppendLine("（无）")
+            For Each Item In Plan.Warnings
+                Text.AppendLine(Item)
+            Next
+            Text.AppendLine()
+            Text.AppendLine("【全部变更明细】")
+            For Each Entry In Plan.Entries.Where(Function(Item) Item.Change <> PCLCS.IncrementalUpdate.UpdateChange.Unchanged).
+                                           OrderBy(Function(Item) DetailPriority(Item.Change)).ThenBy(Function(Item) Item.RelativePath)
+                Text.AppendLine($"{Entry.Change}  {Entry.RelativePath}  [{UpdatePlanner.GetStrategyLabel(Entry.Strategy)}]  {Entry.Reason}")
+            Next
+            Clipboard.SetText(Text.ToString())
+            Hint("完整错误、警告与变更明细已复制到剪贴板。", HintType.Green)
+        Catch ex As Exception
+            Logger.Error(ex, "复制完整更新诊断失败")
+        End Try
+    End Sub
+
     Private Sub BtnApply_Click(sender As Object, e As EventArgs) Handles BtnApply.Click
         If _session Is Nothing OrElse _session.Plan Is Nothing Then Return
         If _session.KeepAlive Then
@@ -747,7 +815,8 @@ Public Class PageInstanceUpdate
         Dim Message As New System.Text.StringBuilder()
         Message.AppendLine($"即将更新版本 {Session.Instance.Name}：")
         Message.AppendLine($"新增 {Plan.AddCount}，覆盖 {Plan.ModifyCount}，删除 {Plan.DeleteCount}，跳过 {Plan.SkipCount}。")
-        Message.AppendLine($"需要下载 {StringUtils.FormatByteSize(Plan.DownloadBytes)}，包内读取 {StringUtils.FormatByteSize(Plan.PackageReadBytes)}。")
+        Message.AppendLine($"变更目标下载 {StringUtils.FormatByteSize(Plan.DownloadBytes)}，变更目标包内读取 {StringUtils.FormatByteSize(Plan.PackageReadBytes)}。")
+        Message.AppendLine("全量验签、地图解压和磁盘备份还会产生额外读写，不包含在上述变更目标估算中。")
         If Not PathUtils.IsSame(Session.Instance.PathIndie, Session.Instance.PathVersion) Then
             Message.AppendLine("该版本未开启版本隔离，本次更新将修改共享游戏目录，可能影响其他版本。")
         End If
@@ -801,6 +870,11 @@ Public Class PageInstanceUpdate
             Sub(Task As LoaderTask(Of Integer, Integer))
                 UpdateStager.VerifyStaged(Plan, Task.CreateCancellationToken())
             End Sub) With {.ProgressWeight = 0.5})
+        Loaders.Add(New LoaderTask(Of Integer, Integer)("写入前复查游戏占用",
+            Sub(Task As LoaderTask(Of Integer, Integer))
+                '下载可能持续很久；真正写实例前必须再次检查，不能只依赖流水线起点的状态。
+                ModPackUpdate.CheckGameNotRunning(Session.Instance)
+            End Sub) With {.ProgressWeight = 0.1})
         Dim ApplyTask As New UpdateApplyTask(Plan, Session) With {.ProgressWeight = 2.0}
         Loaders.Add(ApplyTask)
 

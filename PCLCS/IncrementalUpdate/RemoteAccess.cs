@@ -134,7 +134,7 @@ public sealed class HttpRangeSource : IRandomAccessSource {
 
     private static DownloadResult Probe(IReadOnlyList<string> urls, long expectedSize, string expectedSha1, Action<long, long> progress, CancellationToken cancellation) {
         Exception last = null;
-        string fullCandidate = null;
+        List<string> fullCandidates = new();
         foreach (string url in urls) {
             try {
                 using HttpRequestMessage request = new(HttpMethod.Get, url);
@@ -150,7 +150,7 @@ public sealed class HttpRangeSource : IRandomAccessSource {
                 }
                 if (status == 200) {
                     // 先记下这个源，继续尝试其余镜像是否支持 Range；全部不支持时才整包回退。
-                    if (fullCandidate == null) fullCandidate = url;
+                    if (!fullCandidates.Contains(url)) fullCandidates.Add(url);
                     continue;
                 }
                 last = new InvalidDataException($"更新包服务器返回状态 {status}：{url}");
@@ -162,7 +162,7 @@ public sealed class HttpRangeSource : IRandomAccessSource {
                 last = ex;
             }
         }
-        if (fullCandidate != null) {
+        foreach (string fullCandidate in fullCandidates) {
             try {
                 // 忽略 Range 的服务器：整包落到临时文件。虽然不能省网络，但仍可继续用同一套增量计划。
                 string temp = Path.Combine(Path.GetTempPath(), "pcl-update-" + Guid.NewGuid().ToString("N") + ".part");

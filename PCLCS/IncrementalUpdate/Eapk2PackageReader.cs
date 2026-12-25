@@ -19,6 +19,7 @@ public sealed class Eapk2PackageReader : IDisposable {
     private const int MaxEntries = 500000;
     private const long MaxLogicalSize = 2L << 30;
     private const long MaxTotalLogical = 32L << 30;
+    private const long MaxTotalBlockRaw = 4L << 30;
     private const int MaxInlineTotal = 16 << 20;
     private const int MinBlockSize = 64 << 10;
     private const int MaxBlockSize = 512 << 20;
@@ -180,8 +181,12 @@ public sealed class Eapk2PackageReader : IDisposable {
             }
             _entries.Add(entry);
         }
-        if (totalBlockRaw > Math.Max(64L << 20, totalStored * 2))
-            throw new InvalidDataException("EAPK2 块原始总大小与条目数据量不匹配");
+        // 条目 stored 可以被未选中或重叠条目任意抬高，不能作为解压预算依据。
+        // 同时限制绝对 raw 总量和其相对整个容器的膨胀比，避免小包触发数 GB 解压。
+        if (totalBlockRaw > MaxTotalBlockRaw) throw new InvalidDataException("EAPK2 块原始总大小超出上限");
+        long allowedExpansion = _source.Length > long.MaxValue / 2048 ? long.MaxValue : _source.Length * 2048;
+        if (totalBlockRaw > Math.Max(64L << 20, allowedExpansion))
+            throw new InvalidDataException("EAPK2 块原始总大小相对容器大小异常");
     }
 
     public Stream OpenLogical(PackageEntry entry) {

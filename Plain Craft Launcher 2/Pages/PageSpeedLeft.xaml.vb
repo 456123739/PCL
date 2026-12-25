@@ -187,9 +187,30 @@ Public Class PageSpeedLeft
                     '添加取消按钮
                     Dim Cancel As New MyIconButton With {.Name = "BtnCancel", .Logo = "F1 M2,0 L0,2 8,10 0,18 2,20 10,12 18,20 20,18 12,10 20,2 18,0 10,8 2,0Z", .Height = 20, .Margin = New Thickness(0, 10, 10, 0), .LogoScale = 1.1, .HorizontalAlignment = HorizontalAlignment.Right, .VerticalAlignment = VerticalAlignment.Top}
                     Card.Children.Add(Cancel)
-                    AddHandler Cancel.Click,
-                    Sub(sender As MyIconButton, e As EventArgs)
-                        AniDispose(sender, False)
+                     AddHandler Cancel.Click,
+                     Sub(sender As MyIconButton, e As EventArgs)
+                         If TypeOf Loader Is DeferredCancelLoaderCombo(Of String) Then
+                             '延迟取消的更新必须等回滚完成；保留任务卡，避免界面看似结束但后台仍在写文件。
+                             sender.IsEnabled = False
+                             Card.ToolTip = "正在取消并等待文件写入或回滚结束……"
+                             Hint("正在取消更新，等待文件写入或回滚结束……", HintType.Blue)
+                             RunInThread(
+                             Sub()
+                                 Loader.Cancel()
+                                 Do While Loader.State = LoadState.Loading OrElse Loader.State = LoadState.Waiting
+                                     Thread.Sleep(25)
+                                 Loop
+                                 RunInUi(
+                                 Sub()
+                                     AniDispose(Card, True, Sub() If FrmSpeedRight.PanMain.Children.Count = 0 AndAlso FrmMain.PageCurrent = FormMain.PageType.TaskManager Then FrmMain.PageBack())
+                                     RightCards.Remove(Loader.Name)
+                                     LoaderTaskbar.Remove(Loader)
+                                     Logger.Info($"更新任务已结束，关闭任务管理卡片：{Loader.Name}")
+                                 End Sub)
+                             End Sub)
+                             Return
+                         End If
+                         AniDispose(sender, False)
                         AniDispose(Card, True, Sub() If FrmSpeedRight.PanMain.Children.Count = 0 AndAlso FrmMain.PageCurrent = FormMain.PageType.TaskManager Then FrmMain.PageBack())
                         RightCards.Remove(Loader.Name)
                         LoaderTaskbar.Remove(Loader)

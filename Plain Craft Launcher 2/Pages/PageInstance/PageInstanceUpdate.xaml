@@ -13,7 +13,7 @@
                     <TextBlock Text="整合包更新" FontSize="20" HorizontalAlignment="Left" Foreground="{DynamicResource ColorBrush3}" />
                     <TextBlock Text="只下载或解压发生变化的文件，全部校验通过后再写入当前实例。不会新建实例，也不会整包覆盖。"
                                TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource ColorBrush5}" />
-                    <TextBlock x:Name="LabInstance" Margin="0,10,0,0" Foreground="{DynamicResource ColorBrush3}" />
+                    <TextBlock x:Name="LabInstance" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource ColorBrush3}" />
                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                         <local:MyButton x:Name="BtnSelectFile" Text="选择本地更新包" MinWidth="145" Padding="13,0" Height="35" ColorType="Highlight" Margin="0,0,15,0" />
                         <local:MyButton x:Name="BtnOnline" Text="在线选择整合包" MinWidth="145" Padding="13,0" Height="35" Margin="0,0,15,0" />
@@ -26,7 +26,7 @@
             </local:MyCard>
 
             <local:MyCard x:Name="CardLoading" Visibility="Collapsed" HorizontalAlignment="Center" UseAnimation="False" Margin="0,0,0,15">
-                <local:MyLoading x:Name="LoadAnalyzing" Text="正在分析更新包" AutoRun="True" ShowProgress="True" Margin="20,20,20,17" />
+                <local:MyLoading x:Name="LoadAnalyzing" Text="正在分析更新包" AutoRun="False" ShowProgress="True" Margin="20,20,20,17" />
             </local:MyCard>
 
             <StackPanel x:Name="PanPlan" Visibility="Collapsed">
@@ -35,6 +35,8 @@
                         <TextBlock x:Name="LabPackageTitle" FontSize="18" TextWrapping="Wrap" Foreground="{DynamicResource ColorBrush3}" />
                         <TextBlock x:Name="LabPackageMeta" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource ColorBrush5}" />
                         <local:MyHint x:Name="HintSignature" Theme="Blue" Margin="0,10,0,0" />
+                        <local:MyHint x:Name="HintRemoteIntegrity" Theme="Yellow" Margin="0,6,0,0" Visibility="Collapsed"
+                                      Text="安全提示：在线包采用 HTTP Range 分段读取，未校验整包哈希；应用前仍会逐文件校验哈希与更新包签名，请确认下载来源可信。" />
                         <local:MyHint x:Name="HintVersion" Theme="Yellow" Margin="0,10,0,0" Visibility="Collapsed" />
                         <local:MyHint x:Name="HintIsolation" Theme="Yellow" Margin="0,10,0,0" Visibility="Collapsed" />
                     </StackPanel>
@@ -79,13 +81,15 @@
                         <StackPanel x:Name="PanPolicies" Margin="0,8,0,0" />
                         <StackPanel x:Name="PanInitialDelete" Margin="0,10,0,0" Visibility="Collapsed">
                             <local:MyCheckBox x:Name="CheckInitialDelete" Height="24"
-                                             Text="首次更新时允许清理本地额外文件" />
+                                             Text="首次更新时允许清理本地额外文件"
+                                             AutomationProperties.HelpText="没有旧版本清单时默认不会删除。勾选后可能误删自装 Mod 或资源包，请谨慎确认。" />
                             <TextBlock Text="没有旧版本清单时默认不会删除。勾选后仅对仍包含在新包中、且策略为「完全匹配」的目录删除本地未管理文件，可能误删自装 Mod / 资源包。"
                                        TextWrapping="Wrap" Margin="26,2,0,0" Foreground="{DynamicResource ColorBrush5}" />
                         </StackPanel>
                         <StackPanel x:Name="PanMapExtract" Margin="0,10,0,0" Visibility="Collapsed">
                             <local:MyCheckBox x:Name="CheckMapExtract" Height="24"
-                                             Text="将地图压缩包解压到存档目录" />
+                                             Text="将地图压缩包解压到存档目录"
+                                             AutomationProperties.HelpText="地图内文件受存档策略控制，默认只新增缺失地图文件；取消勾选则只保留缓存。" />
                             <TextBlock Text="地图内文件受上方「存档」策略控制：默认「跳过重名」只新增缺失地图文件，不覆盖已有存档。取消勾选则只下载并保留 .pclmap 缓存。"
                                        TextWrapping="Wrap" Margin="26,2,0,0" Foreground="{DynamicResource ColorBrush5}" />
                         </StackPanel>
@@ -97,10 +101,13 @@
                     <StackPanel Margin="22,18,22,19">
                         <local:MyHint x:Name="HintPlanNote" Theme="Blue" Margin="0,0,0,8"
                                       Text="应用前会再次校验签名、哈希与下载内容；写入前先备份，失败会自动回滚。" />
+                        <local:MyLoading x:Name="LoadRebuilding" Text="正在重新计算" AutoRun="False" ShowProgress="True"
+                                         HasAnimation="False" Height="72" Visibility="Collapsed" />
                         <StackPanel Orientation="Horizontal">
                             <local:MyButton x:Name="BtnRefreshPlan" Text="重新计算" MinWidth="120" Padding="13,0" Height="35" Margin="0,0,15,0" />
                             <local:MyButton x:Name="BtnApply" Text="应用更新" MinWidth="140" Padding="13,0" Height="35" ColorType="Highlight" Margin="0,0,15,0" />
                             <local:MyButton x:Name="BtnCancel" Text="关闭" MinWidth="100" Padding="13,0" Height="35" />
+                            <local:MyButton x:Name="BtnDiagnostics" Text="复制完整诊断" MinWidth="130" Padding="13,0" Height="35" />
                         </StackPanel>
                         <TextBlock x:Name="LabPlanStatus" Margin="0,8,0,0" Foreground="{DynamicResource ColorBrush5}" TextWrapping="Wrap" />
                     </StackPanel>

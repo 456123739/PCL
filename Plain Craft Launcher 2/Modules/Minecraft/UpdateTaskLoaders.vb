@@ -57,9 +57,23 @@ Public Class DeferredCancelLoaderCombo(Of T)
         MyBase.New(Name, Loaders)
     End Sub
 
+    Public Overrides Sub Start(Optional Input As Object = Nothing, Optional IsForceRestart As Boolean = False)
+        '取消可能发生在 Worker 尚未 Start 的 Waiting 窗口；此后不得再启动子任务。
+        If _cancelRequested = 1 Then
+            MyBase.Cancel()
+            Return
+        End If
+        MyBase.Start(Input, IsForceRestart)
+    End Sub
+
     Public Overrides Sub Cancel()
         If State <> LoadState.Loading AndAlso State <> LoadState.Waiting Then Return
         If Interlocked.Exchange(_cancelRequested, 1) = 1 Then Return
+        If State = LoadState.Waiting Then
+            '直接进入取消终态；即使随后 Worker 调 Start，也会被上面的守卫拦下。
+            MyBase.Cancel()
+            Return
+        End If
         RunInThread(
         Sub()
             For Each Loader In Loaders

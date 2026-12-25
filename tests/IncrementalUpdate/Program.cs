@@ -148,6 +148,7 @@ try {
     File.WriteAllText(Path.Combine(planRoot, "mods", "old.jar"), "OLDEXTRA");
     File.WriteAllText(Path.Combine(planRoot, "mods", "user.jar"), "USER");
     File.WriteAllText(Path.Combine(planRoot, "config", "test.toml"), "value = 0\n");
+    File.WriteAllText(Path.Combine(planRoot, "config", "test.toml.pcl_new"), "USER_OWNED_TEMP_NAME");
     File.WriteAllText(Path.Combine(planRoot, "config", "sodium-options.json"), "{\"local\":true}\n");
     File.WriteAllText(Path.Combine(planRoot, "options.txt"), "key_forward:key.keyboard.w\notherOption:0\n");
     File.WriteAllText(Path.Combine(planRoot, "saves", "World", "level.dat"), "OLDWORLD");
@@ -180,6 +181,7 @@ try {
     Check(!File.Exists(Path.Combine(planRoot, "mods", "old.jar")), "apply old jar removed");
     Check(!File.Exists(Path.Combine(planRoot, "mods", "user.jar")), "apply first-update user jar removed");
     Check(File.ReadAllText(Path.Combine(planRoot, "config", "test.toml")) == "value = 1\n", "apply config updated");
+    Check(File.ReadAllText(Path.Combine(planRoot, "config", "test.toml.pcl_new")) == "USER_OWNED_TEMP_NAME", "apply preserves unrelated fixed-temp-named user file");
     Check(File.ReadAllText(Path.Combine(planRoot, "config", "sodium-options.json")) == "{\"local\":true}\n", "apply smart exclude preserved");
     Check(File.ReadAllText(Path.Combine(planRoot, "options.txt")).Contains("key_forward:key.keyboard.w"), "apply merge keys preserved");
     Check(File.ReadAllText(Path.Combine(planRoot, "options.txt")).Contains("newOption:1"), "apply merge keys new content");
@@ -208,10 +210,13 @@ finally { Clean(planRoot); }
     using TestHttpServer server = new();
     server.AddRoute("/range", remoteBytes, true);
     server.AddRoute("/full", remoteBytes, false);
+    server.AddRoute("/bad-full", remoteBytes.Select((b, i) => i == 600 ? (byte)(b ^ 0x40) : b).ToArray(), false);
+    server.AddRoute("/good-full", remoteBytes, false);
     server.AddRoute("/tampered-range", remoteBytes.Select((b, i) => i == 600 ? (byte)(b ^ 0x40) : b).ToArray(), true);
 
     using (UpdatePackage remote = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/range" }, remoteSha1, remoteBytes.Length)) {
         Check(remote.HasSignature, "remote signature detected");
+        Check(remote.Info.UsedRangeReads && !remote.Info.PackageHashVerified, "remote range integrity state is explicit");
         Check(server.FullRequests == 0 && server.RangeRequests > 0, "remote package read through ranges only");
         string remoteRoot = NewRoot();
         try {
@@ -224,6 +229,11 @@ finally { Clean(planRoot); }
 
     using (UpdatePackage fallback = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/missing", server.BaseUrl + "/full" }, remoteSha1, remoteBytes.Length)) {
         Check(fallback.Info.Warnings.Any(w => w.Contains("不支持分段")), "remote full download fallback");
+        Check(!fallback.Info.UsedRangeReads && fallback.Info.PackageHashVerified, "full fallback integrity state is explicit");
+    }
+
+    using (UpdatePackage mirrorFallback = UpdatePackage.OpenRemote(new[] { server.BaseUrl + "/bad-full", server.BaseUrl + "/good-full" }, remoteSha1, remoteBytes.Length)) {
+        Check(mirrorFallback.Info.PackageHashVerified && mirrorFallback.HasSignature, "full fallback tries the next mirror after hash failure");
     }
 
     foreach (string algorithm in new[] { "md5", "sha256", "sha512" }) {
@@ -350,6 +360,7 @@ finally { Clean(planRoot); }
     try {
         Directory.CreateDirectory(Path.Combine(rollbackRoot, "mods"));
         File.WriteAllText(Path.Combine(rollbackRoot, "a.txt"), "OLD");
+        File.WriteAllText(Path.Combine(rollbackRoot, "a.txt.pcl_new"), "USER_TEMP_SURVIVES_ROLLBACK");
         File.WriteAllText(Path.Combine(rollbackRoot, "blocked"), "I am a file");
         string stage = Path.Combine(rollbackRoot, ".pcl-update", "stage", "rollback");
         Directory.CreateDirectory(stage);
@@ -370,14 +381,15 @@ finally { Clean(planRoot); }
         try { UpdateApplier.Apply(plan); } catch (InvalidOperationException) { failed = true; }
         Check(failed, "apply failure thrown");
         Check(File.ReadAllText(Path.Combine(rollbackRoot, "a.txt")) == "OLD", "apply failure rolled back replaced file");
+        Check(File.ReadAllText(Path.Combine(rollbackRoot, "a.txt.pcl_new")) == "USER_TEMP_SURVIVES_ROLLBACK", "rollback preserves unrelated fixed-temp-named user file");
         Check(!File.Exists(Path.Combine(rollbackRoot, "blocked", "child.txt")), "apply failure left no added file");
-        Check(!File.Exists(Path.Combine(rollbackRoot, "a.txt.pcl_new")), "apply failure cleaned temporary file");
+        Check(!Directory.EnumerateFiles(rollbackRoot, ".pcl_new-*", SearchOption.AllDirectories).Any(), "apply failure cleaned owned temporary files");
         Check(!Directory.Exists(Path.Combine(rollbackRoot, ".pcl-update", "work")), "apply failure cleaned work dir");
     } finally { Clean(rollbackRoot); }
 }
 
 // Path safety and target set validation.
-foreach (string badPath in new[] { "../evil.txt", "/abs/evil.txt", "C:/abs.txt", "mods/../evil.txt", "mods/evil.txt:ads", "CON.txt", "mods/trailing.", "mods/trailing " }) {
+foreach (string badPath in new[] { "../evil.txt", "/abs/evil.txt", "C:/abs.txt", "mods/../evil.txt", "mods/evil.txt:ads", "CON.txt", "mods/COM¹.jar", "mods/LPT³.txt", "CONIN$.txt", "CONOUT$.txt", "CLOCK$.txt", "mods/trailing.", "mods/trailing " }) {
     bool rejected = false;
     try { PathSafety.NormalizeRelative(badPath); } catch { rejected = true; }
     Check(rejected, "reject path " + badPath);
@@ -415,6 +427,12 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
         Check(mapPlan.Policies.Groups[".pclmaps"].Strategy == UpdateStrategy.ReplaceSame, "map cache default policy");
         Check(mapPlan.Policies.Groups.ContainsKey("saves") && mapPlan.Policies.Groups["saves"].Strategy == UpdateStrategy.SkipSame, "map archive exposes saves policy with skip-same default");
         Check(mapPlan.Warnings.Any(w => w.Contains("地图压缩包") && w.Contains("存档策略")), "map archive plan discloses extraction and policy");
+        Directory.CreateDirectory(Path.Combine(mapRoot, "saves", "MyWorld"));
+        File.WriteAllText(Path.Combine(mapRoot, "saves", "MyWorld", "level.dat"), "PLANNED_WORLD");
+        UpdatePolicySet overwriteMapPolicies = UpdatePlanner.CreateDefaultPolicies(cfMap);
+        overwriteMapPolicies.Groups["saves"].Strategy = UpdateStrategy.ReplaceSame;
+        UpdatePlan overwriteMapPlan = UpdatePlanner.Build(cfMap, mapRoot, "TestInstance", overwriteMapPolicies);
+        Check(overwriteMapPlan.MapLocalSha1.ContainsKey("saves/MyWorld/level.dat"), "map overwrite plan captures saves SHA1 snapshot");
     } finally { Clean(mapRoot); }
 
     string extractRoot = NewRoot();
@@ -439,6 +457,7 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
         UpdatePlan mapApply = new() {
             InstanceRoot = extractRoot, InstanceName = "TestInstance", PlanId = "map-test", StageDirectory = stage,
             Policies = new UpdatePolicySet { MapExtract = true, Groups = new Dictionary<string, PolicyGroup> { ["saves"] = new PolicyGroup { Key = "saves", Enabled = true, Strategy = UpdateStrategy.ReplaceSame } } },
+            MapLocalSha1 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["saves/MyWorld/level.dat"] = H("OLDLEVEL") },
             Entries = new List<PlanEntry> { mapCache }
         };
         UpdateApplier.Apply(mapApply);
@@ -574,12 +593,38 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
     Check(rejected, "ZIP entry exceeding declared size is rejected during read");
 }
 
-// EAPK2 block raw sizes must be justified by actual stored entry data, not just a small block list.
+// EAPK2 block raw sizes are capped absolutely and relative to the whole container, regardless of fake entry sizes.
 {
     using FileRandomAccessSource source = new(Fixture("eapk2_block_bomb.eapack"));
     bool rejected = false;
     try { using Eapk2PackageReader bomb = new(source, ownsSource: false); } catch (InvalidDataException) { rejected = true; }
     Check(rejected, "EAPK2 block table raw-size bomb is rejected");
+}
+{
+    using FileRandomAccessSource source = new(Fixture("eapk2_inflate_budget.eapack"));
+    bool rejected = false;
+    try { using Eapk2PackageReader bomb = new(source, ownsSource: false); } catch (InvalidDataException) { rejected = true; }
+    Check(rejected, "EAPK2 unused entries cannot inflate block raw budget");
+}
+
+// EAPK2 has no CRC32 semantics: signed content can omit per-entry SHA1, unsigned content must fail closed.
+{
+    string signedRoot = NewRoot();
+    try {
+        using UpdatePackage signed = UpdatePackage.OpenLocal(Fixture("eapk2_missing_sha1_signed.eapack"));
+        UpdatePlan plan = UpdatePlanner.Build(signed, signedRoot, "TestInstance");
+        Check(plan.Entries.Where(e => e.NeedsSource).All(e => e.ExpectedAlgorithm != "crc32" && string.IsNullOrEmpty(e.ExpectedHash)), "EAPK2 missing SHA1 never falls back to fake CRC32");
+        Check(plan.CanApply, "signed EAPK2 without entry SHA1 remains usable");
+        UpdateStager.VerifyAndStage(signed, plan);
+        Check(signed.SignatureVerified == true, "EAPK2 v2 signature verifies content without entry SHA1");
+    } finally { Clean(signedRoot); }
+
+    string unsignedRoot = NewRoot();
+    try {
+        using UpdatePackage unsigned = UpdatePackage.OpenLocal(Fixture("eapk2_missing_sha1_unsigned.eapack"));
+        UpdatePlan plan = UpdatePlanner.Build(unsigned, unsignedRoot, "TestInstance");
+        Check(!plan.CanApply && plan.Errors.Any(e => e.Contains("缺少 SHA1")), "unsigned EAPK2 without entry SHA1 is blocked");
+    } finally { Clean(unsignedRoot); }
 }
 
 // Map archives follow the saves policy; default skip-same preserves existing worlds, and the map switch can disable extraction.
@@ -699,6 +744,7 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
         };
         UpdatePlan rollbackMapPlan = new() { InstanceRoot = rollbackMapRoot, InstanceName = "TestInstance", PlanId = "map-rollback", StageDirectory = stage,
             Policies = new UpdatePolicySet { MapExtract = true, Groups = new Dictionary<string, PolicyGroup> { ["saves"] = new PolicyGroup { Key = "saves", Enabled = true, Strategy = UpdateStrategy.ReplaceSame } } },
+            MapLocalSha1 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["saves/World/level.dat"] = H("OLDLEVEL") },
             Entries = new List<PlanEntry> { cacheEntry } };
         bool failed = false;
         try { UpdateApplier.Apply(rollbackMapPlan); } catch (Exception) { failed = true; }
@@ -708,6 +754,38 @@ Check(PathSafety.NormalizeRelative("mods/ok.jar") == "mods/ok.jar", "normalize v
         Check(!File.Exists(Path.Combine(rollbackMapRoot, ".pclmaps", "map.pclmap")), "map extraction failure rolls back installed cache");
         Check(File.ReadAllText(Path.Combine(rollbackMapRoot, "saves", "blocked")) == "FILE_BLOCK", "map extraction failure leaves blocking file untouched");
     } finally { Clean(rollbackMapRoot); }
+}
+
+// Existing map files use the plan-time snapshot, so edits made after analysis are never silently overwritten.
+{
+    string staleMapRoot = NewRoot();
+    try {
+        Directory.CreateDirectory(Path.Combine(staleMapRoot, "saves", "World"));
+        File.WriteAllText(Path.Combine(staleMapRoot, "saves", "World", "level.dat"), "PLANNED");
+        string stage = Path.Combine(staleMapRoot, ".pcl-update", "stage", "map-stale");
+        Directory.CreateDirectory(stage);
+        string archiveCache = Path.Combine(stage, ".pclmaps", "map.pclmap");
+        Directory.CreateDirectory(Path.GetDirectoryName(archiveCache));
+        using (FileStream fs = File.Create(archiveCache))
+        using (ZipArchive zip = new(fs, ZipArchiveMode.Create)) WriteZipEntry(zip, "World/level.dat", "ARCHIVE");
+        PlanEntry cacheEntry = new() {
+            RelativePath = ".pclmaps/map.pclmap", Change = UpdateChange.Add, NeedsSource = true,
+            ExpectedAlgorithm = "sha1", ExpectedHash = UpdateHashing.ComputeFileHash(archiveCache, "sha1"), ExpectedSize = new FileInfo(archiveCache).Length,
+            Target = new PackageFile { RelativePath = ".pclmaps/map.pclmap", Source = UpdateSourceKind.Package, MapArchive = true }
+        };
+        UpdatePlan staleMapPlan = new() {
+            InstanceRoot = staleMapRoot, InstanceName = "TestInstance", PlanId = "map-stale", StageDirectory = stage,
+            Policies = new UpdatePolicySet { MapExtract = true, Groups = new Dictionary<string, PolicyGroup> { ["saves"] = new PolicyGroup { Key = "saves", Enabled = true, Strategy = UpdateStrategy.ReplaceSame } } },
+            MapLocalSha1 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["saves/World/level.dat"] = H("PLANNED") },
+            Entries = new List<PlanEntry> { cacheEntry }
+        };
+        File.WriteAllText(Path.Combine(staleMapRoot, "saves", "World", "level.dat"), "EDITED_AFTER_PLAN");
+        bool rejected = false;
+        try { UpdateApplier.Apply(staleMapPlan); } catch (IOException) { rejected = true; }
+        Check(rejected, "map overwrite rejects local edit made after planning");
+        Check(File.ReadAllText(Path.Combine(staleMapRoot, "saves", "World", "level.dat")) == "EDITED_AFTER_PLAN", "map overwrite preserves post-plan local edit");
+        Check(!File.Exists(Path.Combine(staleMapRoot, ".pclmaps", "map.pclmap")), "stale map overwrite writes no cache");
+    } finally { Clean(staleMapRoot); }
 }
 
 Console.WriteLine($"ALL PASSED {passed}");

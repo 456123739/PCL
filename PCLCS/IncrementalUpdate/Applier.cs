@@ -18,6 +18,10 @@ public sealed class UpdateJournalOperation {
     public bool OriginalExisted { get; set; }
     public string State { get; set; } = "Pending";
     public string BackupRelative { get; set; } = "";
+    /// <summary>本操作独有的目标同目录临时文件，由日志登记，禁止使用固定共享名称。</summary>
+    public string TemporaryRelative { get; set; } = "";
+    /// <summary>回滚时使用的本操作独有恢复临时文件。</summary>
+    public string RestoreRelative { get; set; } = "";
     /// <summary>开始备份前记录的本地文件 SHA1；执行前再次核对，防止计划期间或等待期间被改写。</summary>
     public string OriginalSha1 { get; set; } = "";
     /// <summary>MapExtract：地图缓存（相对实例）与压缩包内条目名。</summary>
@@ -134,7 +138,8 @@ public static class UpdateApplier {
                     RelativePath = entry.RelativePath,
                     Kind = "Delete",
                     OriginalExisted = true,
-                    OriginalSha1 = entry.LocalSha1
+                    OriginalSha1 = entry.LocalSha1,
+                    RestoreRelative = NewTemporaryRelative(entry.RelativePath, ".pcl_restore-")
                 });
             } else if (entry.NeedsSource && (entry.Change == UpdateChange.Add || entry.Change == UpdateChange.Modify)) {
                 string full = PathSafety.CombineWithin(root, entry.RelativePath);
@@ -147,7 +152,9 @@ public static class UpdateApplier {
                     RelativePath = entry.RelativePath,
                     Kind = entry.Strategy == UpdateStrategy.MergeKeys ? "MergeKeys" : (entry.Change == UpdateChange.Add ? "Add" : "Modify"),
                     OriginalExisted = exists,
-                    OriginalSha1 = entry.LocalSha1
+                    OriginalSha1 = entry.LocalSha1,
+                    TemporaryRelative = NewTemporaryRelative(entry.RelativePath, ".pcl_new-"),
+                    RestoreRelative = NewTemporaryRelative(entry.RelativePath, ".pcl_restore-")
                 });
             }
         }
@@ -156,6 +163,7 @@ public static class UpdateApplier {
         bool extractMaps = plan.Policies.MapExtract &&
                            plan.Policies.Groups.TryGetValue("saves", out mapPolicy) && mapPolicy.Enabled;
         UpdateStrategy mapStrategy = mapPolicy?.Strategy ?? UpdateStrategy.SkipSame;
+        bool overwriteMaps = extractMaps && mapStrategy != UpdateStrategy.SkipSame && mapStrategy != UpdateStrategy.MergeKeys;
         foreach (PlanEntry entry in plan.Entries) {
             if (!entry.NeedsSource || entry.Target == null || !entry.Target.MapArchive) continue;
             if (entry.Change != UpdateChange.Add && entry.Change != UpdateChange.Modify) continue;
@@ -169,12 +177,21 @@ public static class UpdateApplier {
                 PathSafety.EnsureNoReparsePoint(root, extractRelative);
                 if (Directory.Exists(full)) throw new IOException("地图解压目标是目录：" + extractRelative);
                 bool exists = File.Exists(full);
+                if (overwriteMaps && plan.MapLocalSha1.TryGetValue(extractRelative, out string plannedMissingSha1) && !exists)
+                    throw new IOException("地图文件在计划生成后被删除，请重新计算更新计划：" + extractRelative);
                 if (exists) {
                     long localSize = new FileInfo(full).Length;
                     if ((mapStrategy == UpdateStrategy.SkipSame || mapStrategy == UpdateStrategy.MergeKeys) ||
                         (localSize == archiveEntry.LogicalSize && UpdateHashing.Crc32File(full) == archiveEntry.Crc32)) {
                         mapSkipped++;
                         continue;
+                    }
+                    if (overwriteMaps) {
+                        if (!plan.MapLocalSha1.TryGetValue(extractRelative, out string plannedMapSha1))
+                            throw new IOException("地图文件在计划生成后新增，已中止覆盖：" + extractRelative);
+                        string currentMapSha1 = UpdateHashing.ComputeFileHash(full, "sha1");
+                        if (!UpdateHashing.EqualsHex(currentMapSha1, plannedMapSha1))
+                            throw new IOException("地图文件在计划生成后发生变化，已中止覆盖：" + extractRelative);
                     }
                 }
                 if (!seenTargets.Add(extractRelative)) throw new IOException("地图条目与更新目标冲突或重复：" + extractRelative);
@@ -185,7 +202,9 @@ public static class UpdateApplier {
                     OriginalSha1 = exists ? UpdateHashing.ComputeFileHash(full, "sha1") : "",
                     ArchiveSource = entry.RelativePath,
                     ArchiveEntryName = archiveEntry.RawName,
-                    LogicalSize = archiveEntry.LogicalSize
+                    LogicalSize = archiveEntry.LogicalSize,
+                    TemporaryRelative = NewTemporaryRelative(extractRelative, ".pcl_new-"),
+                    RestoreRelative = NewTemporaryRelative(extractRelative, ".pcl_restore-")
                 });
             }
         }
@@ -240,9 +259,9 @@ public static class UpdateApplier {
         string stage = PathSafety.CombineWithin(plan.StageDirectory, op.RelativePath);
         if (!File.Exists(stage)) throw new FileNotFoundException("暂存文件不存在：" + op.RelativePath, stage);
         if ((File.GetAttributes(stage) & FileAttributes.ReparsePoint) != 0) throw new IOException("暂存文件是符号链接：" + op.RelativePath);
-        string temporary = target + ".pcl_new";
-        if (File.Exists(temporary)) File.Delete(temporary);
-        if (Directory.Exists(temporary)) throw new IOException("临时目标被目录占用：" + temporary);
+        if (string.IsNullOrEmpty(op.TemporaryRelative)) throw new InvalidDataException("更新操作缺少独立临时路径：" + op.RelativePath);
+        string temporary = PathSafety.CombineWithin(root, op.TemporaryRelative);
+        PathSafety.EnsureNoReparsePoint(root, op.TemporaryRelative);
         string parent = Path.GetDirectoryName(target);
         if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
 
@@ -284,9 +303,9 @@ public static class UpdateApplier {
             string journalPath, UpdateJournal journal, Action<double> progress, int total, int index) {
         if (string.IsNullOrEmpty(op.ArchiveSource)) throw new InvalidDataException("地图提取操作缺少压缩包来源：" + op.RelativePath);
         string target = PathSafety.CombineWithin(root, op.RelativePath);
-        string temporary = target + ".pcl_new";
-        if (File.Exists(temporary)) File.Delete(temporary);
-        if (Directory.Exists(temporary)) throw new IOException("临时目标被目录占用：" + temporary);
+        if (string.IsNullOrEmpty(op.TemporaryRelative)) throw new InvalidDataException("地图提取操作缺少独立临时路径：" + op.RelativePath);
+        string temporary = PathSafety.CombineWithin(root, op.TemporaryRelative);
+        PathSafety.EnsureNoReparsePoint(root, op.TemporaryRelative);
         string parent = Path.GetDirectoryName(target);
         if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
         ZipPackageReader zip = archives.Get(plan, op.ArchiveSource);
@@ -504,16 +523,18 @@ public static class UpdateApplier {
             PathSafety.EnsureNoReparsePoint(root, op.RelativePath);
             string target = PathSafety.CombineWithin(root, op.RelativePath);
             string backup = string.IsNullOrEmpty(op.BackupRelative) ? null : PathSafety.CombineWithin(workDir, op.BackupRelative);
-            string temporary = target + ".pcl_new";
-            if (File.Exists(temporary)) { try { File.Delete(temporary); } catch { } }
+            string temporary = string.IsNullOrEmpty(op.TemporaryRelative) ? null : PathSafety.CombineWithin(root, op.TemporaryRelative);
+            if (temporary != null && File.Exists(temporary)) { try { File.Delete(temporary); } catch { } }
             if (backup != null && File.Exists(backup)) {
+                if (string.IsNullOrEmpty(op.RestoreRelative)) op.RestoreRelative = NewTemporaryRelative(op.RelativePath, ".pcl_restore-");
                 op.State = "Restoring";
                 SaveJournal(journalPath, journal);
-                string restoreTemp = target + ".pcl_restore";
+                string restoreTemp = PathSafety.CombineWithin(root, op.RestoreRelative);
+                PathSafety.EnsureNoReparsePoint(root, op.RestoreRelative);
                 if (File.Exists(restoreTemp)) File.Delete(restoreTemp);
                 string parent = Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-                File.Copy(backup, restoreTemp, true);
+                File.Copy(backup, restoreTemp, false);
                 if (File.Exists(target)) File.Replace(restoreTemp, target, null, true);
                 else File.Move(restoreTemp, target);
                 op.State = "Restored";
@@ -618,7 +639,27 @@ public static class UpdateApplier {
                     throw new InvalidDataException("更新日志的备份路径非法：" + op.BackupRelative);
                 PathSafety.CombineWithin(workDir, op.BackupRelative);
             }
+            ValidateTemporaryJournalPath(root, op.RelativePath, op.TemporaryRelative, ".pcl_new-");
+            ValidateTemporaryJournalPath(root, op.RelativePath, op.RestoreRelative, ".pcl_restore-");
         }
+    }
+
+    private static string NewTemporaryRelative(string targetRelative, string marker) {
+        int slash = targetRelative.LastIndexOf('/');
+        string directory = slash >= 0 ? targetRelative.Substring(0, slash + 1) : "";
+        return directory + marker + Guid.NewGuid().ToString("N");
+    }
+
+    private static void ValidateTemporaryJournalPath(string root, string targetRelative, string temporaryRelative, string marker) {
+        if (string.IsNullOrEmpty(temporaryRelative)) return;
+        string normalized = PathSafety.NormalizeRelative(temporaryRelative);
+        if (!normalized.Equals(temporaryRelative, StringComparison.Ordinal)) throw new InvalidDataException("更新日志的临时路径未规范化");
+        int slash = targetRelative.LastIndexOf('/');
+        string directory = slash >= 0 ? targetRelative.Substring(0, slash + 1) : "";
+        string name = temporaryRelative.StartsWith(directory, StringComparison.Ordinal) ? temporaryRelative.Substring(directory.Length) : "";
+        if (!name.StartsWith(marker, StringComparison.Ordinal) || name.Length != marker.Length + 32 ||
+            !name.Substring(marker.Length).All(Uri.IsHexDigit)) throw new InvalidDataException("更新日志的临时路径不属于该操作");
+        PathSafety.CombineWithin(root, temporaryRelative);
     }
 
     private static void CleanupWorkDirectory(string root, string workDir) {

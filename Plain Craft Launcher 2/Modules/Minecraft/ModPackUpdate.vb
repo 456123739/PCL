@@ -129,6 +129,8 @@ Public Module ModPackUpdate
 
     Public Sub ClearOnlineTarget()
         OnlineTarget = Nothing
+        PageResource.TargetInstance = Nothing
+        PageResource.TargetName = Nothing
     End Sub
 
     ''' <summary>启动游戏前恢复上次中断的更新，避免直接运行半写入的实例。</summary>
@@ -192,6 +194,7 @@ Public Module ModPackUpdate
     Public Function Analyze(Request As UpdateRequest, CancellationToken As CancellationToken, Progress As Action(Of Double)) As UpdateSession
         If Request Is Nothing OrElse Request.Instance Is Nothing Then Throw New ArgumentException("更新请求不完整")
         EnsureNativeCodecs()
+        Progress?.Invoke(0.02)
         Dim Package As UpdatePackage = Nothing
         Try
             If Not String.IsNullOrEmpty(Request.LocalFile) Then
@@ -212,6 +215,7 @@ Public Module ModPackUpdate
                 Package.SetSource(PlatformName, Request.OnlineProject?.Id, Version.Id,
                     Request.OnlineProject?.TranslatedName, Version.Display)
             End If
+            Progress?.Invoke(0.35)
             CancellationToken.ThrowIfCancellationRequested()
             Dim Policies = UpdatePlanner.CreateDefaultPolicies(Package)
             Dim Plan = UpdatePlanner.Build(Package, Request.Instance.PathIndie, Request.Instance.Name, Policies,

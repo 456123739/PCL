@@ -158,8 +158,24 @@ public static class UpdatePlanner {
         HashSet<string> partialTops = new(package.PartialTops, StringComparer.OrdinalIgnoreCase);
         int userModifiedCount = 0;
 
-        int total = package.Files.Count + localFiles.Count;
+        bool snapshotMapOverwrites = package.Files.Any(f => f.MapArchive) && plan.Policies.MapExtract &&
+            plan.Policies.Groups.TryGetValue("saves", out PolicyGroup mapSavesPolicy) && mapSavesPolicy.Enabled &&
+            mapSavesPolicy.Strategy != UpdateStrategy.SkipSame && mapSavesPolicy.Strategy != UpdateStrategy.MergeKeys;
+        string[] mapSnapshotFiles = snapshotMapOverwrites
+            ? localFiles.Keys.Where(p => p.StartsWith("saves/", StringComparison.OrdinalIgnoreCase)).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray()
+            : Array.Empty<string>();
+        int total = package.Files.Count + localFiles.Count + mapSnapshotFiles.Length;
         int done = 0;
+        foreach (string path in mapSnapshotFiles) {
+            cancellation.ThrowIfCancellationRequested();
+            try {
+                plan.MapLocalSha1[path] = UpdateHashing.ComputeFileHash(PathSafety.CombineWithin(root, path), "sha1");
+            } catch (Exception ex) {
+                plan.Errors.Add($"{path}：无法记录地图文件快照：{ex.Message}");
+            }
+            done++;
+            if (progress != null && total > 0) progress(Math.Min(0.25, done / (double)total * 0.25));
+        }
         foreach (PackageFile file in package.Files) {
             cancellation.ThrowIfCancellationRequested();
             ProcessTarget(file, package, root, instanceName, previousExists, previousFiles, targetPaths, plan, ref userModifiedCount);

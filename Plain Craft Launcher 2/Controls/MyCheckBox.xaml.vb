@@ -1,3 +1,4 @@
+Imports System.Windows.Automation
 Imports System.Windows.Markup
 
 <ContentProperty("Inlines")>
@@ -124,7 +125,10 @@ Public Class MyCheckBox
     End Property '内容
     Public Shared ReadOnly TextProperty As DependencyProperty = DependencyProperty.Register("Text", GetType(String), GetType(MyCheckBox), New PropertyMetadata(New PropertyChangedCallback(
     Sub(sender As DependencyObject, e As DependencyPropertyChangedEventArgs)
-        If Not IsNothing(sender) Then CType(sender, MyCheckBox).LabText.Text = e.NewValue
+        If Not IsNothing(sender) Then
+            CType(sender, MyCheckBox).LabText.Text = e.NewValue
+            AutomationProperties.SetName(CType(sender, MyCheckBox), If(e.NewValue Is Nothing, "", e.NewValue.ToString()))
+        End If
     End Sub)))
 
     '点击事件
@@ -209,6 +213,21 @@ Public Class MyCheckBox
         AniStart({
                  AaColor(ShapeBorder, Border.BorderBrushProperty, If(Me.IsEnabled, If(Checked, "ColorBrush2", "ColorBrush1"), "ColorBrushGray5"), AnimationTimeOfMouseOut)
          }, "MyCheckBox BorderColor " & Uuid)
+    End Sub
+
+    Private Sub Checkbox_KeyDown(sender As Object, e As KeyEventArgs) Handles Me.KeyDown
+        If e.IsRepeat OrElse (e.Key <> Key.Space AndAlso e.Key <> Key.Enter) Then Return
+        e.Handled = True
+        Logger.Info($"键盘切换复选框（{(Not Checked)}）：{Text}")
+        SetChecked(Not Checked, True)
+    End Sub
+
+    Private Sub Checkbox_GotFocus() Handles Me.GotFocus
+        ShapeBorder.BorderThickness = New Thickness(2)
+    End Sub
+
+    Private Sub Checkbox_LostFocus() Handles Me.LostFocus
+        ShapeBorder.BorderThickness = New Thickness(1.1)
     End Sub
 
 #Region "设置"

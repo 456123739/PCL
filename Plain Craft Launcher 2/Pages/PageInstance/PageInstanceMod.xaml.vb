@@ -296,6 +296,10 @@ Public Class PageInstanceMod
         '获取并检查目标版本
         Dim Instance As McInstance = McInstanceSelected
         If FrmMain.PageCurrent = FormMain.PageType.InstanceSetup Then Instance = PageInstanceLeft.Instance
+        If Instance IsNot Nothing AndAlso McInstanceLock.IsLocked(Instance) Then
+            Hint($"版本 {Instance.Name} 正在被其他任务修改，暂时不能安装 Mod！", HintType.Red)
+            Return True
+        End If
         If FrmMain.PageCurrent = FormMain.PageType.InstanceSelect OrElse Instance Is Nothing OrElse Not Instance.Modable Then
             '正在选择版本，或当前版本不能安装 Mod
             Hint("若要安装 Mod，请先选择一个可以安装 Mod 的版本！")

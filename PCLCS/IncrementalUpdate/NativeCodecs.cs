@@ -132,7 +132,8 @@ public static class NativeCodecs {
             context = codec.Create();
             if (context == IntPtr.Zero) throw new Exception("无法创建 zstd 解压上下文");
             if (codec.SetParameter != null) {
-                int code = codec.SetParameter(context, 100, 29);
+                // ZSTD_d_windowLogMax=100。32 位 zstd 的窗口上限为 27，设置 29 会直接拒绝解压。
+                int code = codec.SetParameter(context, 100, IntPtr.Size == 8 ? 29 : 27);
                 if (code > 0) throw new InvalidDataException("zstd 窗口上限设置失败");
             }
             UIntPtr result = codec.Decompress(context, dst.AddrOfPinnedObject(), (UIntPtr)(ulong)expectedSize,

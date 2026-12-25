@@ -80,6 +80,7 @@ public sealed class UpdatePackage : IDisposable {
             }
             UpdatePackage package = OpenSource(source, true, urls != null && urls.Count > 0 ? urls[0] : "", name, resolver);
             package.Info.PackageSize = source.Length;
+            package.Info.UsedRangeReads = !source.UsedFullDownload;
             if (!string.IsNullOrEmpty(expectedSha1)) {
                 package.Info.ExpectedPackageHash = expectedSha1;
                 package.Info.ExpectedPackageHashAlgorithm = ExpectedHashAlgorithm(expectedSha1);
@@ -162,6 +163,10 @@ public sealed class UpdatePackage : IDisposable {
                 file.Unsupported = true;
                 if (file.ClientUnsupported || file.Optional) AddWarning("可选或仅服务端文件缺少下载地址或哈希，已跳过：" + file.RelativePath);
                 else AddBlockingError("必需的下载文件缺少下载地址或哈希，无法安全更新：" + file.RelativePath);
+            }
+            if (Format == UpdatePackageFormat.Eapk2 && file.Source == UpdateSourceKind.Package && !HasSignature && !HasAnyHash(file)) {
+                file.Unsupported = true;
+                AddBlockingError("EAPK2 条目缺少 SHA1，且更新包没有可验证的签名：" + file.RelativePath);
             }
         }
         _files.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.RelativePath, b.RelativePath));
@@ -325,7 +330,8 @@ public sealed class UpdatePackage : IDisposable {
             }
             file.Source = UpdateSourceKind.Package;
             file.PackageEntryName = entry.RawName;
-            file.ZipCrc32 = entry.Crc32;
+            // CRC32 只属于 ZIP；EAPK2 的默认值 0 不是有效校验值。
+            file.ZipCrc32 = Format == UpdatePackageFormat.Zip ? entry.Crc32 : null;
             file.Size = entry.LogicalSize;
             file.Unsupported = false;
             // override 才是本次实际要写入的内容；index 的哈希只描述下载文件，不能拿来校验 override。
