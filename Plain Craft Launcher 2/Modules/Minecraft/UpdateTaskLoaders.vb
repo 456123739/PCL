@@ -39,7 +39,7 @@ Public Class UpdateApplyTask
             State = LoadState.Canceled
         Catch ex As Exception
             Failure = ex
-            Failed(ex)
+            Throw
         End Try
     End Sub
 End Class
