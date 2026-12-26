@@ -46,15 +46,16 @@ Friend Module ModSecret
 
 #Region "主题"
 
-    Public Color1 As New MyColor(52, 61, 74)
-    Public Color2 As New MyColor(11, 91, 203)
-    Public Color3 As New MyColor(19, 112, 243)
-    Public Color4 As New MyColor(72, 144, 245)
-    Public Color5 As New MyColor(150, 192, 249)
-    Public Color6 As New MyColor(213, 230, 253)
-    Public Color7 As New MyColor(222, 236, 253)
-    Public Color8 As New MyColor(234, 242, 254)
-    Public ColorBg0 As New MyColor(150, 192, 249)
+    'NSCL 水墨青初始色阶；最终颜色由 ThemeRefresh 根据所选主题重新生成
+    Public Color1 As New MyColor(51, 60, 61)
+    Public Color2 As New MyColor(52, 118, 127)
+    Public Color3 As New MyColor(67, 152, 163)
+    Public Color4 As New MyColor(92, 177, 188)
+    Public Color5 As New MyColor(168, 214, 220)
+    Public Color6 As New MyColor(219, 238, 240)
+    Public Color7 As New MyColor(237, 246, 248)
+    Public Color8 As New MyColor(244, 250, 251)
+    Public ColorBg0 As New MyColor(137, 190, 196)
     Public ColorBg1 As New MyColor(190, Color7)
     Public ColorGray1 As New MyColor(64, 64, 64)
     Public ColorGray2 As New MyColor(115, 115, 115)
@@ -67,13 +68,51 @@ Friend Module ModSecret
     Public ColorSemiTransparent As New MyColor(1, Color8)
 
     Public ThemeNow As Integer = -1
-    Public ColorHue As Integer = 210, ColorSat As Integer = 85, ColorLightAdjust As Integer = 0, ColorHueTopbarDelta As OneOf(Of Integer, Integer()) = 0
+    Public ColorHue As Integer = 187, ColorSat As Integer = 42, ColorLightAdjust As Integer = -10, ColorHueTopbarDelta As OneOf(Of Integer, Integer()) = 8
     Public ThemeDontClick As Integer = 0
 
     Public Sub ThemeRefresh(Optional NewTheme As Integer = -1)
         Try
             If ThemeNow = NewTheme AndAlso NewTheme >= 0 Then Return
             If NewTheme >= 0 Then ThemeNow = NewTheme
+
+            'PCL 公开源码中主题映射与解锁系统被移除，这里恢复完整主题选择。
+            If ThemeNow < 0 Then ThemeNow = Settings.Get(Of Integer)("UiLauncherTheme")
+            Select Case ThemeNow
+                Case 0 '水墨青（NSCL 默认）
+                    ApplyThemeParams(187, 42, -10, 8)
+                Case 1 '甜柠青
+                    ApplyThemeParams(165, 64, 0, 15)
+                Case 2 '小草绿
+                    ApplyThemeParams(110, 58, 0, 10)
+                Case 3 '菠萝黄
+                    ApplyThemeParams(45, 75, 0, 12)
+                Case 4 '橡木棕
+                    ApplyThemeParams(28, 55, 0, 8)
+                Case 5 '玄素黑
+                    ApplyThemeParams(0, 0, 0, 0)
+                Case 6 '铁杆粉
+                    ApplyThemeParams(335, 65, 0, 12)
+                Case 7 '神秘紫
+                    ApplyThemeParams(270, 62, 0, 15)
+                Case 8 '秋仪金
+                    ApplyThemeParams(38, 70, 0, 10)
+                Case 9 '活跃橙
+                    ApplyThemeParams(22, 80, 0, 10)
+                Case 10 '跳票红
+                    ApplyThemeParams(0, 70, 0, 10)
+                Case 11 '极客蓝
+                    ApplyThemeParams(210, 76, 0, 8)
+                Case 12 '滑稽彩：定时器会持续刷新色相
+                    ApplyThemeParams(CInt((GetTimeMs() \ 40) Mod 360), 85, 0, 30)
+                Case 13 '欧皇彩：每次刷新随机取色
+                    ApplyThemeParams(RandomInteger(0, 359), 85, 0, 45)
+                Case 14 '自定义
+                    ApplyThemeParams(Settings.Get(Of Integer)("UiLauncherHue"), Settings.Get(Of Integer)("UiLauncherSat"),
+                                     Settings.Get(Of Integer)("UiLauncherLight") - 20, Settings.Get(Of Integer)("UiLauncherDelta"))
+                Case Else
+                    ApplyThemeParams(187, 42, -10, 8)
+            End Select
 
             Color1 = New MyColor().FromHSL2(ColorHue, ColorSat * 0.2, 25 + ColorLightAdjust * 0.3)
             Color2 = New MyColor().FromHSL2(ColorHue, ColorSat, 45 + ColorLightAdjust)
@@ -112,6 +151,15 @@ Friend Module ModSecret
             Logger.Error(ex, "刷新主题颜色失败", LogBehavior.Toast)
         End Try
     End Sub
+    ''' <summary>
+    ''' 应用主题的色相、饱和度、亮度微调与顶部渐变幅度。
+    ''' </summary>
+    Private Sub ApplyThemeParams(Hue As Integer, Sat As Integer, LightAdjust As Integer, TopbarDelta As Integer)
+        ColorHue = Hue
+        ColorSat = Sat
+        ColorLightAdjust = LightAdjust
+        ColorHueTopbarDelta = TopbarDelta
+    End Sub
     Public Sub ThemeRefreshMain()
         RunInUi(
         Sub()
@@ -137,13 +185,14 @@ Friend Module ModSecret
             FrmMain.PanForm.Background.Freeze()
         End Sub)
     End Sub
+    'NSCL 将全部主题（含原版隐藏主题）默认开放，不再依赖赞助或反馈解锁。
     Friend Sub ThemeCheckAll(EffectSetup As Boolean)
     End Sub
     Friend Function ThemeCheckOne(Id As Integer) As Boolean
         Return True
     End Function
     Friend Function ThemeUnlock(Id As Integer, Optional ShowDoubleHint As Boolean = True, Optional UnlockHint As String = Nothing) As Boolean
-        Return False
+        Return False '主题已全部开放，不再弹出旧的解锁提示
     End Function
 
 #End Region
@@ -176,7 +225,7 @@ Friend Module ModSecret
     ''' </summary>
     Public ServerConfig As JObject
 
-    Public ServerLoader As New LoaderTask(Of Integer, Integer)("PCL 配置更新", Sub() Logger.Info("该版本中不包含更新通知功能……"), Priority:=ThreadPriority.BelowNormal) With
+    Public ServerLoader As New LoaderTask(Of Integer, Integer)("NSCL 配置更新", Sub() Logger.Info("该版本中不包含更新通知功能……"), Priority:=ThreadPriority.BelowNormal) With
         {.ReloadTimeout = 1000 * 60 * 60} '超时 1 小时
 
 #End Region

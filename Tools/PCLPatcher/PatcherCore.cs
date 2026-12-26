@@ -127,7 +127,7 @@ namespace PCLPatcher
             using (Stream dataStream = assembly.GetManifestResourceStream(DataResource))
             {
                 if (dataStream == null)
-                    throw new PatcherException("当前程序未内置 PCL 文件，请使用包含 payload 的正式构建。" );
+                    throw new PatcherException("当前程序未内置 NSCL 文件，请使用包含 payload 的正式构建。" );
                 byte[] data;
                 using (MemoryStream memory = new MemoryStream())
                 {

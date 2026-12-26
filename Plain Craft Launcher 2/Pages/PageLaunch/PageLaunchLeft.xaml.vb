@@ -87,7 +87,7 @@ Public Class PageLaunchLeft
                 If McLoginAble() = "" Then '自动登录
                     If Settings.Get(Of McLoginType)("LoginType") = McLoginType.Ms AndAlso
                        String.IsNullOrEmpty(OAuthClientId) AndAlso Not IsMsCacheQuickLoginUsable() Then
-                        Hint("原版 PCL 的正版登录缓存已过期或缺失。本改版不内置微软 Client ID，请先在原版 PCL 中登录/刷新后再使用快捷登录。", HintType.Red)
+                        Hint("原版 PCL 的正版登录缓存已过期或缺失。NSCL 不内置微软 Client ID，请先在原版 PCL 中登录/刷新后再使用快捷登录。", HintType.Red)
                     Else
                         McLoginLoader.Start()
                     End If
@@ -494,7 +494,7 @@ UseDefault:
                 End Try
             Case 4 '自定义
                 If Not FileUtils.Exists(Paths.AppDataThenName & "CustomSkin.png") Then
-                    Hint("未找到离线皮肤自定义文件，可能它已被删除。PCL 将使用默认的 Steve 皮肤！")
+                    Hint("未找到离线皮肤自定义文件，可能它已被删除。NSCL 将使用默认的 Steve 皮肤！")
                     Settings.Set("LaunchSkinType", 1)
                     GoTo UseDefault
                 End If

@@ -23,7 +23,7 @@
                         Height="28" Width="60" Margin="10,0,0,0" Grid.Row="2" Grid.Column="1" />
         <TextBlock x:Name="LabLoginHint" Grid.Row="3" Grid.ColumnSpan="2" Margin="0,8,0,0" FontSize="11.5"
                    Foreground="{DynamicResource ColorBrush2}" TextWrapping="WrapWithOverflow" Visibility="Collapsed"
-                   Text="本改版不内置微软登录应用 ID：仅能复用原版 PCL 尚未过期的登录缓存。新登录、切换账号或令牌过期后，请先在原版 PCL 登录刷新。" />
+                   Text="NSCL 不内置微软登录应用 ID：仅能复用原版 PCL 尚未过期的登录缓存。新登录、切换账号或令牌过期后，请先在原版 PCL 登录刷新。" />
         <Grid Grid.Row="4" Grid.ColumnSpan="2" Opacity="0.3" Margin="2,30,2,0" HorizontalAlignment="Center">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />

@@ -581,11 +581,11 @@ NextInner:
             McLaunchLog("无需登录，AccessToken 尚未过期")
             GoTo SkipLogin
         End If
-        '本改版不内置微软 OAuth Client ID，只能复用原版 PCL 保存且尚未过期的令牌。
+        'NSCL 不内置微软 OAuth Client ID，只能复用原版 PCL 保存且尚未过期的令牌。
         '令牌过期后刷新必须由签发它的原版 PCL 完成。
         If String.IsNullOrEmpty(OAuthClientId) Then
-            Throw New Exception("$当前改版不内置微软登录 Client ID，无法发起新登录或刷新已过期的账号令牌。" & vbCrLf &
-                                "请先在原版 PCL 中登录并启动一次该账号，然后回到本改版使用快捷登录；缓存令牌有效期间可直接一键启动。")
+            Throw New Exception("$NSCL 不内置微软登录 Client ID，无法发起新登录或刷新已过期的账号令牌。" & vbCrLf &
+                                "请先在原版 PCL 中登录并启动一次该账号，然后回到 NSCL 使用快捷登录；缓存令牌有效期间可直接一键启动。")
         End If
         '尝试登录
         Dim OAuthTokens As (OAuthAccessToken As String, OAuthRefreshToken As String)
@@ -1757,7 +1757,7 @@ NextInstance:
         If Not (IsGBKEncoding OrElse Result.IsAsciiOnly()) Then
             Result = Paths.AppData & ".minecraft\bin\natives\"
             If Not Result.IsAsciiOnly() Then
-                Result = OsDrive & "ProgramData\PCL\natives\"
+                Result = OsDrive & "ProgramData\NSCL\natives\"
             End If
         End If
         DirectoryUtils.Create(Result) '提前创建，这样 DirectoryUtils.Shorten 才有结果（否则在长路径下首次启动 Forge 会崩溃）
@@ -1961,7 +1961,7 @@ NextInstance:
                     McLaunchLog("该 Minecraft 版本不支持双层皮肤，已进行裁剪")
                     Skin = Skin.Clip(0, 0, 64, 32)
                 End If
-                Skin.Save(Paths.Base & "PCL\CustomSkin_Cliped.png")
+                Skin.Save(Paths.BaseThenName & "CustomSkin_Cliped.png")
                 '构建压缩文件
                 Dim FilesToCompress As New Dictionary(Of String, String) From {
                     {"pack.mcmeta", MetaFileAddress}, {"pack.png", PackPicAddress}}
@@ -1970,15 +1970,15 @@ NextInstance:
                     For Each SkinName In {"alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri"}
                         FilesToCompress.Add(
                                 $"assets/minecraft/textures/entity/player/{If(Settings.Get(Of Boolean)("LaunchSkinSlim"), "slim", "wide")}/{SkinName}.png",
-                                Paths.Base & "PCL\CustomSkin_Cliped.png")
+                                Paths.BaseThenName & "CustomSkin_Cliped.png")
                     Next
                 Else
                     FilesToCompress.Add(
                             $"assets/minecraft/textures/entity/{If(Settings.Get(Of Boolean)("LaunchSkinSlim"), "alex.png", "steve.png")}",
-                            Paths.Base & "PCL\CustomSkin_Cliped.png")
+                            Paths.BaseThenName & "CustomSkin_Cliped.png")
                 End If
                 FileUtils.CreateZipFromFiles(ZipFileAddress, FilesToCompress)
-                FileUtils.Delete(Paths.Base & "PCL\CustomSkin_Cliped.png")
+                FileUtils.Delete(Paths.BaseThenName & "CustomSkin_Cliped.png")
                 '更改设置文件
                 IniClearCache(SetupFileAddress)
                 Dim EnabledResourcePack As String = ReadIni(SetupFileAddress, "resourcePacks", "[]").TrimStart("[").TrimEnd("]")
@@ -2050,7 +2050,7 @@ IgnoreCustomSkin:
                 "echo 游戏已退出。" & vbCrLf &
                 "pause"
             FileUtils.Write(
-                filePath:=If(CurrentLaunchOptions.SaveBatch, Paths.Base & "PCL\LatestLaunch.bat"),
+                filePath:=If(CurrentLaunchOptions.SaveBatch, Paths.BaseThenName & "LatestLaunch.bat"),
                 text:=FilterAccessToken(CmdString, "F").Replace("%", "%%"),
                 encoding:=McLaunchEncoding)
             If CurrentLaunchOptions.SaveBatch IsNot Nothing Then
@@ -2172,7 +2172,7 @@ IgnoreCustomSkin:
         '输出信息
         McLaunchLog("")
         McLaunchLog("~ 基础参数 ~")
-        McLaunchLog("PCL 版本：" & VersionDisplay & " (" & VersionCode & ")")
+        McLaunchLog("NSCL 版本：" & VersionDisplay & " (" & VersionCode & ")")
         McLaunchLog($"游戏版本：{McInstanceSelected.VersionDisplayName}（{McInstanceSelected.Version.Vanilla}，Drop {McInstanceSelected.Version.Drop}{If(McInstanceSelected.Version.Reliable, "", "，无法完全确定")}）")
         McLaunchLog("资源版本：" & McAssetsGetIndexName(McInstanceSelected))
         McLaunchLog("版本继承：" & If(McInstanceSelected.InheritName = "", "无", McInstanceSelected.InheritName))

@@ -30,7 +30,7 @@ namespace PCLPatcher
 
         public MainForm()
         {
-            Text = "PCL 改装工具（可回退）";
+            Text = "NS Craft Launcher 接入工具（PCLPatcher，可回退）";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(880, 640);
             MinimumSize = new Size(760, 520);
@@ -53,14 +53,14 @@ namespace PCLPatcher
 
             Label title = new Label
             {
-                Text = "PCL 改装工具",
+                Text = "NS Craft Launcher 接入工具",
                 Font = new Font("Microsoft YaHei UI", 18F, FontStyle.Bold),
                 Location = new Point(20, 14),
                 AutoSize = true
             };
             Label instruction = new Label
             {
-                Text = "把 PCL 快捷方式（.lnk）拖到本窗口，即可把本工具内置的 PCL 覆盖到现有程序；原文件会先完整备份，之后可在本窗口一键还原。\r\n不会修改 PCL 的配置、日志或 .minecraft 存档。若 PCL 位于受保护目录，请以管理员身份运行；管理员模式下 Windows 可能禁止拖放，请使用下面的“选择”按钮。",
+                Text = "把原 PCL 快捷方式（.lnk）拖到本窗口，即可把本工具内置的 NS Craft Launcher 覆盖到现有 PCL 程序；原文件会先完整备份，之后可在本窗口一键还原。\r\n不会修改 PCL 的配置、日志或 .minecraft 存档；首次启动 NSCL 会自动接手这些数据。若 PCL 位于受保护目录，请以管理员身份运行；管理员模式下 Windows 可能禁止拖放，请使用下面的“选择”按钮。",
                 Location = new Point(20, 58),
                 Size = new Size(840, 68),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
@@ -81,7 +81,7 @@ namespace PCLPatcher
 
             _btnChoose = new Button
             {
-                Text = "选择 PCL 快捷方式…",
+                Text = "选择原 PCL 快捷方式…",
                 Location = new Point(20, 212),
                 Size = new Size(170, 32)
             };
@@ -100,7 +100,7 @@ namespace PCLPatcher
 
             _labStatus = new Label
             {
-                Text = "请将 PCL 快捷方式拖入窗口。",
+                Text = "请将原 PCL 快捷方式拖入窗口。",
                 Location = new Point(20, 258),
                 Size = new Size(840, 24),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
@@ -136,7 +136,7 @@ namespace PCLPatcher
                 if (_busy)
                 {
                     e.Cancel = true;
-                    MessageBox.Show(this, "正在处理升级，请等待当前操作结束。", "PCL 改装工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this, "正在处理升级，请等待当前操作结束。", "NSCL 接入工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             };
 
@@ -171,8 +171,8 @@ namespace PCLPatcher
         {
             using (OpenFileDialog dialog = new OpenFileDialog())
             {
-                dialog.Title = "选择 PCL 快捷方式或程序";
-                dialog.Filter = "PCL 快捷方式或程序|*.lnk;*.exe|所有文件|*.*";
+                dialog.Title = "选择原 PCL 快捷方式或程序";
+                dialog.Filter = "原 PCL 快捷方式或程序|*.lnk;*.exe|所有文件|*.*";
                 dialog.Multiselect = false;
                 dialog.CheckFileExists = true;
                 dialog.DereferenceLinks = false;
@@ -193,11 +193,11 @@ namespace PCLPatcher
                 UpdateTargetLabel(target);
                 RefreshRestoreButton();
                 if (_service.Payload == null)
-                    throw new PatcherException(_payloadError ?? "当前程序未内置 PCL 文件。");
+                    throw new PatcherException(_payloadError ?? "当前程序未内置 NSCL 文件。");
 
                 // 在覆盖前记住目标：若进程在替换文件后、写回成功状态前中断，重启时仍能校验并还原。
                 SaveLastTarget(target);
-                _labStatus.Text = "正在备份并覆盖 PCL…";
+                _labStatus.Text = "正在备份原 PCL 并替换为 NSCL…";
                 PatchResult result = await Task.Run(() => _service.Apply(target, AppendLog));
                 if (result.AlreadyUpToDate)
                 {
@@ -215,7 +215,7 @@ namespace PCLPatcher
                     AppendLog("升级完成。目标路径：" + target.ExePath);
                     AppendLog("备份事务目录：" + result.TransactionDirectory);
                     MessageBox.Show(this,
-                        "PCL 已完成改装覆盖。\r\n\r\n" + target.ExePath + "\r\n版本：" + current.Version +
+                        "原 PCL 已替换为 NS Craft Launcher。\r\n\r\n" + target.ExePath + "\r\n版本：" + current.Version +
                         "\r\n\r\n需要恢复时，点击“还原上次升级”即可。",
                         "升级完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
@@ -224,7 +224,7 @@ namespace PCLPatcher
             {
                 AppendLog("操作失败：" + ex.Message);
                 _labStatus.Text = "操作失败：" + ex.Message;
-                MessageBox.Show(this, ex.Message, "PCL 改装工具", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, ex.Message, "NSCL 接入工具", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
@@ -238,21 +238,21 @@ namespace PCLPatcher
             if (_busy) return;
             if (_target == null)
             {
-                MessageBox.Show(this, "请先拖入该 PCL 的快捷方式，让工具确认目标后再还原。", "PCL 改装工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "请先拖入该 PCL 的快捷方式，让工具确认目标后再还原。", "NSCL 接入工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (_service.Payload == null)
             {
-                MessageBox.Show(this, "当前程序未内置 PCL 文件，无法校验并安全还原。", "PCL 改装工具", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, "当前程序未内置 NSCL 文件，无法校验并安全还原。", "NSCL 接入工具", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             List<PatchManifest> candidates = _service.GetRollbackCandidates(_target);
             if (candidates.Count == 0)
             {
                 MessageBox.Show(this,
-                    "没有找到可安全还原的已应用备份。\r\n\r\n还原要求：目标仍是当前内置 PCL，且存在匹配的备份。" +
+                    "没有找到可安全还原的已应用备份。\r\n\r\n还原要求：目标仍是当前内置的 NSCL，且存在匹配的备份。" +
                     "\r\n如果上次升级以管理员身份完成，请以管理员身份运行本工具后再还原。",
-                    "PCL 改装工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    "NSCL 接入工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             PatchManifest candidate = candidates[0];
@@ -306,7 +306,7 @@ namespace PCLPatcher
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "打开备份目录失败：" + ex.Message, "PCL 改装工具", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, "打开备份目录失败：" + ex.Message, "NSCL 接入工具", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -328,11 +328,11 @@ namespace PCLPatcher
             if (_service.Payload != null)
             {
                 string commit = string.IsNullOrEmpty(_service.Payload.Commit) ? "" : "，commit " + _service.Payload.Commit.Substring(0, Math.Min(8, _service.Payload.Commit.Length));
-                _labPayload.Text = "内置 PCL：" + _service.Payload.Version + commit + "，大小 " + FormatBytes(_service.Payload.Size) + "，SHA256 " + _service.Payload.Sha256.Substring(0, 12) + "…";
+                _labPayload.Text = "内置 NSCL：" + _service.Payload.Version + commit + "，大小 " + FormatBytes(_service.Payload.Size) + "，SHA256 " + _service.Payload.Sha256.Substring(0, 12) + "…";
             }
             else
             {
-                _labPayload.Text = "未内置 PCL：" + (_payloadError ?? "无 payload");
+                _labPayload.Text = "未内置 NSCL：" + (_payloadError ?? "无 payload");
             }
         }
 
@@ -384,7 +384,7 @@ namespace PCLPatcher
                 _btnRestore.Enabled = canRollback;
                 if (!canRollback && _target != null && _service.Payload != null &&
                     string.Equals(_target.Sha256, _service.Payload.Sha256, StringComparison.OrdinalIgnoreCase))
-                    _labStatus.Text = "目标已是当前内置 PCL；当前权限下找不到可还原备份。若上次以管理员身份升级，请以管理员身份运行本工具后还原。";
+                    _labStatus.Text = "目标已是当前内置的 NSCL；当前权限下找不到可还原备份。若上次以管理员身份升级，请以管理员身份运行本工具后还原。";
             }
             catch
             {

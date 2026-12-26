@@ -11,10 +11,10 @@
             <local:MyCard Margin="0,0,0,15">
                 <StackPanel Margin="22,18,22,19">
                     <TextBlock Text="运行日志" FontSize="20" Foreground="{DynamicResource ColorBrush3}" />
-                    <TextBlock Text="查看 PCL 自身日志，以及 Minecraft 游戏日志和本次启动输出，便于定位启动与更新问题。"
+                    <TextBlock Text="查看 NSCL 自身日志，以及 Minecraft 游戏日志和本次启动输出，便于定位启动与更新问题。"
                                TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource ColorBrush5}" />
                     <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                        <local:MyButton x:Name="BtnSourcePcl" Text="PCL 日志" MinWidth="140" Padding="13,0" Height="34" Margin="0,0,12,0" />
+                        <local:MyButton x:Name="BtnSourcePcl" Text="NSCL 日志" MinWidth="140" Padding="13,0" Height="34" Margin="0,0,12,0" />
                         <local:MyButton x:Name="BtnSourceMc" Text="Minecraft 日志" MinWidth="160" Padding="13,0" Height="34" />
                     </StackPanel>
                     <StackPanel x:Name="PanPcl" Orientation="Horizontal" Margin="0,12,0,0">

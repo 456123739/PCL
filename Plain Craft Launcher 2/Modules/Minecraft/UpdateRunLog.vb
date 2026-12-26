@@ -3,7 +3,7 @@ Imports System.Text
 Imports System.Text.RegularExpressions
 
 ''' <summary>
-''' 一次整合包更新的执行日志。完整内容写入 PCL\UpdateLogs，摘要同时写入 PCL 主日志。
+''' 一次整合包更新的执行日志。完整内容写入 NSCL\UpdateLogs，摘要同时写入 NSCL 主日志。
 ''' </summary>
 Public Class UpdateRunLog
     Implements IDisposable
@@ -65,7 +65,7 @@ Public Class UpdateRunLog
         End SyncLock
         If MirrorToPcl Then
             Try
-                ' PCL 主日志保留阶段/错误等摘要，逐文件明细不写入 Log1，避免刷爆主动日志。
+                ' NSCL 主日志保留阶段/错误等摘要，逐文件明细不写入 Log1，避免刷爆主动日志。
                 Logger.Log("[Update:" & RunId & "] " & Text, Level, LogBehavior.None)
             Catch
             End Try

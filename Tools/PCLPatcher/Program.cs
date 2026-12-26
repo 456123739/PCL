@@ -17,7 +17,7 @@ namespace PCLPatcher
             {
                 if (!createdNew)
                 {
-                    MessageBox.Show("PCL 改装工具已经在运行。", "PCL 改装工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show("NS Craft Launcher 接入工具已经在运行。", "NSCL 接入工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return 1;
                 }
                 Application.EnableVisualStyles();

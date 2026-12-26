@@ -146,7 +146,7 @@ Public Class PageOtherLog
                 Next
             End If
         Catch
-            '更新日志目录不可读时仍应显示 PCL 主日志。
+            '更新日志目录不可读时仍应显示 NSCL 主日志。
         End Try
         For Each LogPath In FilePaths
             Dim Label = If(LogPath.StartsWith(UpdateLogFolder, StringComparison.OrdinalIgnoreCase), "更新日志：" & IO.Path.GetFileName(LogPath), IO.Path.GetFileName(LogPath))
@@ -365,7 +365,7 @@ Public Class PageOtherLog
         If Not _showMc Then
             Dim Item = TryCast(ComboPclLog.SelectedItem, MyComboBoxItem)
             If Item Is Nothing Then
-                ShowEmptyLog("尚未找到 PCL 日志文件。启动器日志通常位于 PCL\Log1.txt。", "")
+                ShowEmptyLog("尚未找到 NSCL 日志文件。启动器日志通常位于 NSCL\Log1.txt。", "")
                 Return
             End If
             SourcePath = If(Item.Tag Is Nothing, "", Item.Tag.ToString())
@@ -403,7 +403,7 @@ Public Class PageOtherLog
         End If
 
         If Not File.Exists(SourcePath) Then
-            ShowEmptyLog(If(_showMc, "尚未找到该版本的 Minecraft 日志。请启动一次游戏后再查看。", "尚未找到 PCL 日志文件。"),
+            ShowEmptyLog(If(_showMc, "尚未找到该版本的 Minecraft 日志。请启动一次游戏后再查看。", "尚未找到 NSCL 日志文件。"),
                 SourcePath)
             LabLogPath.Text = If(String.IsNullOrEmpty(InstanceName), "", InstanceName & " · ") & SourcePath
             Return

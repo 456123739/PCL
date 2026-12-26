@@ -87,8 +87,9 @@ Public Class Settings
         New Setting("LaunchSkinSlim", False, Source:=Sources.Registry),
         New Setting("LaunchFolderSelect", ""),
         New Setting("LaunchFolders", "", Source:=Sources.Registry),
+        New Setting("NSCLImportFolders", ""),
         New Setting("LaunchArgumentTitle", ""),
-        New Setting("LaunchArgumentInfo", "PCL"),
+        New Setting("LaunchArgumentInfo", "NSCL"),
         New Setting("LaunchArgumentJavaSelect", "", Source:=Sources.Registry),
         New Setting("LaunchArgumentJavaAll", "[]", Source:=Sources.Registry),
         New Setting("LaunchArgumentIndie", 0),
@@ -129,10 +130,10 @@ Public Class Settings
         New Setting("ToolUpdateReleaseLast", "", Source:=Sources.Registry),
         New Setting("ToolUpdateSnapshotLast", "", Source:=Sources.Registry),
         New Setting("UiLauncherTransparent", 600, OnChanged:=Sub(Value As Integer) If FrmMain IsNot Nothing Then FrmMain.Opacity = Value / 1000 + 0.4), '避免与 PCL1 设置冲突（UiLauncherOpacity）
-        New Setting("UiLauncherHue", 180),
-        New Setting("UiLauncherSat", 80),
-        New Setting("UiLauncherDelta", 90),
-        New Setting("UiLauncherLight", 20),
+        New Setting("UiLauncherHue", 187),
+        New Setting("UiLauncherSat", 42),
+        New Setting("UiLauncherDelta", 8),
+        New Setting("UiLauncherLight", 10),
         New Setting("UiLauncherTheme", 0, OnChanged:=AddressOf ThemeRefresh),
         New Setting("UiLauncherThemeHide", "0|1|2|3|4", Source:=Sources.Registry, Encrypted:=True),
         New Setting("UiLauncherThemeHide2", "0|1|2|3|4", Source:=Sources.Registry, Encrypted:=True),
@@ -146,7 +147,7 @@ Public Class Settings
         New Setting("UiCustomPreset", 0),
         New Setting("UiCustomNet", ""),
         New Setting("UiLogoType", 1, OnChanged:=AddressOf FormMain.UpdateBackgroundAndTitleBar),
-        New Setting("UiLogoText", "", OnChanged:=AddressOf FormMain.UpdateBackgroundAndTitleBar),
+        New Setting("UiLogoText", "NSCL", OnChanged:=AddressOf FormMain.UpdateBackgroundAndTitleBar),
         New Setting("UiLogoLeft", False, OnChanged:=AddressOf FormMain.UpdateBackgroundAndTitleBar),
         New Setting("UiMusicVolume", 500),
         New Setting("UiMusicStop", False),
@@ -372,6 +373,15 @@ Public Class Settings
         End Try
         Return Entry.GetCache(Instance)
     End Function
+    ''' <summary>
+    ''' 清除本地 Setup.ini 设置的内存缓存，使接手后的新文件立即生效。
+    ''' 注册表设置（共享的账号缓存等）与版本独立设置不在这里清除。
+    ''' </summary>
+    Public Shared Sub ClearLocalCache()
+        For Each Entry In Entries.Values
+            If Entry.Source = Sources.Normal Then Entry.ValueCache.Clear()
+        Next
+    End Sub
     Public Shared Function [Get](Of T)(Key As String, Optional Instance As McInstance = Nothing) As T
         Return [Get](Key, Instance)
     End Function

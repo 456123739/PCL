@@ -333,10 +333,10 @@ Public Class PageInstanceExport
             ConfigLines.Add($"# 当版本设置中选择了 {vbLQ}使用版本文件夹中的 Java{vbRQ} 时，是否打包版本文件夹中的 Java。")
             ConfigLines.Add("IncludeJava:" & CheckOptionsJava.Checked)
             ConfigLines.Add("")
-            ConfigLines.Add("# 是否打包正式版 PCL，以便没有启动器的玩家安装整合包。")
+            ConfigLines.Add("# 是否打包正式版 NSCL，以便没有启动器的玩家安装整合包。")
             ConfigLines.Add("IncludeLauncher:" & CheckOptionsPcl.Checked)
             ConfigLines.Add("")
-            ConfigLines.Add("# 是否打包 PCL 个性化内容，例如功能隐藏设置、主页、背景音乐和图片等。")
+            ConfigLines.Add("# 是否打包 NSCL 个性化内容，例如功能隐藏设置、主页、背景音乐和图片等。")
             ConfigLines.Add("IncludeLauncherCustom:" & CheckOptionsPclCustom.Checked)
             ConfigLines.Add("")
             ConfigLines.Add("# 是否将 Mod、资源包、光影包的文件直接放入整合包中，这样在导入时就无需联网下载它们。")
@@ -476,10 +476,10 @@ Public Class PageInstanceExport
 #Region "准备 PCL 文件"
 
         If BuildType <> BuildTypes.Release AndAlso IncludePCL Then
-            Loaders.Add(New LoaderTask(Of Integer, Integer)("下载 PCL 正式版",
+            Loaders.Add(New LoaderTask(Of Integer, Integer)("下载 NSCL 正式版",
             Sub(Loader As LoaderTask(Of Integer, Integer))
                 Dim LatestPCL = DownloadLatestPCL(BuildTypes.Release, Loader)
-                FileUtils.Copy(LatestPCL, CacheFolder & "Plain Craft Launcher.exe")
+                FileUtils.Copy(LatestPCL, CacheFolder & "NS Craft Launcher.exe")
             End Sub) With {.ProgressWeight = 0.5, .Block = False})
         End If
 
@@ -565,17 +565,18 @@ Public Class PageInstanceExport
             '复制 PCL 版本设置
             If DirectoryUtils.Exists(TargetInstance.PathVersion & "PCL\") Then DirectoryUtils.Copy(TargetInstance.PathVersion & "PCL\", OverridesFolder & "PCL\")
             WriteIni(OverridesFolder & "PCL\Setup.ini", "IsStar", False)
-            '复制 PCL 本体（正式版）
-            If BuildType = BuildTypes.Release AndAlso IncludePCL Then FileUtils.Copy(PathExe, CacheFolder & "Plain Craft Launcher.exe")
-            '复制 PCL 个性化内容
+            '复制 NSCL 本体（正式版）
+            If BuildType = BuildTypes.Release AndAlso IncludePCL Then FileUtils.Copy(PathExe, CacheFolder & "NS Craft Launcher.exe")
+            '复制 NSCL 个性化内容。导出目录使用 NSCL 数据文件夹（NS CL 直接读取），
+            '而实例内部仍使用 PCL 子目录以兼容既有的游戏版本配置格式。
             If IncludePCLCustom Then
-                If DirectoryUtils.Exists(Paths.Base & "PCL\Pictures\") Then DirectoryUtils.Copy(Paths.Base & "PCL\Pictures\", CacheFolder & "PCL\Pictures\")
-                If DirectoryUtils.Exists(Paths.Base & "PCL\Musics\") Then DirectoryUtils.Copy(Paths.Base & "PCL\Musics\", CacheFolder & "PCL\Musics\")
-                If DirectoryUtils.Exists(Paths.Base & "PCL\Help\") Then DirectoryUtils.Copy(Paths.Base & "PCL\Help\", CacheFolder & "PCL\Help\")
-                If FileUtils.Exists(Paths.Base & "PCL\Custom.xaml") Then FileUtils.Copy(Paths.Base & "PCL\Custom.xaml", CacheFolder & "PCL\Custom.xaml")
-                If FileUtils.Exists(Paths.Base & "PCL\Setup.ini") Then FileUtils.Copy(Paths.Base & "PCL\Setup.ini", CacheFolder & "PCL\Setup.ini")
-                If FileUtils.Exists(Paths.Base & "PCL\hints.txt") Then FileUtils.Copy(Paths.Base & "PCL\hints.txt", CacheFolder & "PCL\hints.txt")
-                If FileUtils.Exists(Paths.Base & "PCL\Logo.png") Then FileUtils.Copy(Paths.Base & "PCL\Logo.png", CacheFolder & "PCL\Logo.png")
+                If DirectoryUtils.Exists(Paths.BaseThenName & "Pictures\") Then DirectoryUtils.Copy(Paths.BaseThenName & "Pictures\", CacheFolder & "NSCL\Pictures\")
+                If DirectoryUtils.Exists(Paths.BaseThenName & "Musics\") Then DirectoryUtils.Copy(Paths.BaseThenName & "Musics\", CacheFolder & "NSCL\Musics\")
+                If DirectoryUtils.Exists(Paths.BaseThenName & "Help\") Then DirectoryUtils.Copy(Paths.BaseThenName & "Help\", CacheFolder & "NSCL\Help\")
+                If FileUtils.Exists(Paths.BaseThenName & "Custom.xaml") Then FileUtils.Copy(Paths.BaseThenName & "Custom.xaml", CacheFolder & "NSCL\Custom.xaml")
+                If FileUtils.Exists(Paths.BaseThenName & "Setup.ini") Then FileUtils.Copy(Paths.BaseThenName & "Setup.ini", CacheFolder & "NSCL\Setup.ini")
+                If FileUtils.Exists(Paths.BaseThenName & "hints.txt") Then FileUtils.Copy(Paths.BaseThenName & "hints.txt", CacheFolder & "NSCL\hints.txt")
+                If FileUtils.Exists(Paths.BaseThenName & "Logo.png") Then FileUtils.Copy(Paths.BaseThenName & "Logo.png", CacheFolder & "NSCL\Logo.png")
             End If
         End Sub) With {.ProgressWeight = 5})
 

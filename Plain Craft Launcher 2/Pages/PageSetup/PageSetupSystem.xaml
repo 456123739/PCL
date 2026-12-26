@@ -137,8 +137,8 @@
                     </local:MyComboBox>
                     <TextBlock VerticalAlignment="Center" HorizontalAlignment="Left" Text="更新通道" Margin="0,0,25,0" Grid.Row="2" />
                     <local:MyComboBox x:Name="ComboUpdateChannel" local:SettingService.Key="SystemUpdateChannel" Grid.Column="1" Grid.Row="2">
-                        <local:MyComboBoxItem Content="Easier × PCL 改版" ToolTip="检查并更新本仓库发布的 Easier × PCL 改版" />
-                        <local:MyComboBoxItem Content="原版 PCL 官方正式版" ToolTip="下载并切换为 Meloong-Git/PCL 的官方最新正式版；切换后本改版功能不可用" />
+                        <local:MyComboBoxItem Content="NS Craft Launcher 发行版" ToolTip="检查并更新本仓库发布的 NS Craft Launcher 发行版" />
+                        <local:MyComboBoxItem Content="原版 PCL 官方正式版" ToolTip="下载并切换为 Meloong-Git/PCL 的官方最新正式版；切换后 NS Craft Launcher 功能不可用" />
                     </local:MyComboBox>
                     <TextBlock VerticalAlignment="Center" HorizontalAlignment="Left" Text="启动器公告" Margin="0,0,25,0" Grid.Row="4" />
                     <local:MyComboBox x:Name="ComboSystemActivity" local:SettingService.Key="SystemSystemActivity" Grid.Column="1" Grid.Row="4">
@@ -147,7 +147,7 @@
                         <local:MyComboBoxItem Content="关闭所有公告" />
                     </local:MyComboBox>
                     <TextBlock Grid.Row="6" VerticalAlignment="Center" HorizontalAlignment="Left" Text="缓存文件夹" Margin="0,0,25,0" />
-                    <local:MyTextBox x:Name="TextSystemCache" Grid.Row="6" Grid.ColumnSpan="2" local:SettingService.Key="SystemSystemCache" Grid.Column="1" ToolTip="PCL 的下载、皮肤等缓存文件的存储位置。&#xa;不推荐路径中带有空格。&#xa;留空即为默认值，重启 PCL 后生效。" HintText="默认">
+                    <local:MyTextBox x:Name="TextSystemCache" Grid.Row="6" Grid.ColumnSpan="2" local:SettingService.Key="SystemSystemCache" Grid.Column="1" ToolTip="NSCL 的下载、皮肤等缓存文件的存储位置。&#xa;不推荐路径中带有空格。&#xa;留空即为默认值，重启 NSCL 后生效。" HintText="默认">
                         <local:MyTextBox.ValidateRules>
                             <local:ValidateNullable />
                             <local:ValidateFolderPath UseMinecraftCharCheck="False" />

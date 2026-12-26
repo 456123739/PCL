@@ -55,6 +55,15 @@ Public Module ModMinecraft
     ''' 加载 Minecraft 文件夹列表。
     ''' </summary>
     Public McFolderListLoader As New LoaderTask(Of Integer, Integer)("Minecraft Folder List", AddressOf McFolderListLoadSub, Priority:=ThreadPriority.AboveNormal)
+    ''' <summary>
+    ''' NSCL 接手旧 PCL 数据后刷新当前游戏文件夹与列表。
+    ''' </summary>
+    Public Sub McFolderRefreshAfterTakeover()
+        _McFolderSelected = Nothing
+        If FrmMain IsNot Nothing Then
+            RunInUi(Sub() McFolderListLoader.Start(IsForceRestart:=True))
+        End If
+    End Sub
     Private Sub McFolderListLoadSub()
         Try
             '初始化
@@ -80,6 +89,26 @@ Public Module ModMinecraft
                 DirectoryUtils.Exists(MojangPath & "versions\") Then '具有权限且存在 versions 文件夹
                 CacheMcFolderList.Add(New McFolder With {.Name = "官方启动器文件夹", .Location = MojangPath, .Type = McFolder.Types.Vanilla})
             End If
+
+#End Region
+
+#Region "读取 NSCL 从旧 PCL 接手的游戏文件夹"
+
+            '旧 PCL 的游戏目录既不能整份复制，也不宜改写共享的 PCL LaunchFolders 注册表。
+            '首次接手时把发现的原版游戏目录暂存在 NSCL 的 Setup.ini 中，加载时并入列表。
+            For Each Folder As String In Settings.Get(Of String)("NSCLImportFolders").Split("|"c, True)
+                If Folder = "" OrElse Not Folder.Contains(">") Then Continue For
+                Try
+                    Dim FolderName As String = Folder.BeforeFirst(">"), FolderPath As String = Folder.AfterFirst(">")
+                    FolderPath = PathUtils.AddSlashSuffix(PathUtils.ForCompare(FolderPath))
+                    If String.IsNullOrWhiteSpace(FolderName) OrElse Not DirectoryUtils.Exists(FolderPath) Then Continue For
+                    CheckPermissionWithException(FolderPath)
+                    If CacheMcFolderList.Any(Function(F) PathUtils.IsSame(F.Location, FolderPath)) Then Continue For
+                    CacheMcFolderList.Add(New McFolder With {.Name = FolderName, .Location = FolderPath, .Type = McFolder.Types.Vanilla})
+                Catch ex As Exception
+                    Logger.Warn(ex, "读取接手的原 PCL 游戏文件夹失败：" & Folder)
+                End Try
+            Next
 
 #End Region
 
@@ -328,7 +357,7 @@ Public Module ModMinecraft
                 Try
                     Dim Result = New McVersion(Name, JsonObject, JsonVersion)
                     _Version = Result
-                    If Result.VanillaName = "Unknown" Then Info = "PCL 无法识别该版本的 MC 版本号"
+                    If Result.VanillaName = "Unknown" Then Info = "NSCL 无法识别该版本的 MC 版本号"
                 Catch ex As Exception
                     Logger.Warn(ex, "识别 Minecraft 版本时出错")
                     _Version = New McVersion("Unknown")

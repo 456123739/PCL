@@ -7,17 +7,18 @@ Imports System.Threading
 Imports Newtonsoft.Json.Linq
 
 ''' <summary>
-''' Easier × PCL 启动器更新。
-''' 支持两个通道：本仓库的改版发布，以及 Meloong-Git/PCL 的官方最新正式版。
+''' NS Craft Launcher 启动器更新。
+''' 支持两个通道：本仓库的 NSCL 发布，以及 Meloong-Git/PCL 的官方最新正式版。
 ''' 开源版原先删除了更新器，这里重新实现检查、下载与退出时替换流程。
 ''' </summary>
 Friend Module ModLauncherUpdate
 
     ''' <summary>
-    ''' 改版版本标记；每次发布改版时把末尾序号递增，并同步发布标签 easier-x-pcl-&lt;序号&gt;。
+    ''' NSCL 版本标记；每次发布时把末尾序号递增，并同步发布标签 easier-x-pcl-&lt;序号&gt;。
+    ''' “EasierX”和旧标签/资产名是为了让仍在使用旧版更新器的用户能无缝升级到 NSCL，属于兼容标识。
     ''' 发布时会写入程序集信息，下载后据此确认标签与二进制一致。
     ''' </summary>
-    Friend Const ForkUpdateVersionStamp As String = "EasierX.2"
+    Friend Const ForkUpdateVersionStamp As String = "EasierX.3"
     Friend ReadOnly ForkUpdateVersion As Integer = ParseForkVersionStamp(ForkUpdateVersionStamp)
     Friend Const ForkRepository As String = "456123739/PCL"
     Friend Const ForkReleaseTagPrefix As String = "easier-x-pcl-"
@@ -45,7 +46,7 @@ Friend Module ModLauncherUpdate
 
     Friend Sub CheckByButton()
         If IsUpdateWaitingRestart Then
-            HintUi("更新已下载完成，将在退出 PCL 时自动安装。", HintType.Blue)
+            HintUi("更新已下载完成，将在退出 NSCL 时自动安装。", HintType.Blue)
             Return
         End If
         If Volatile.Read(_isUpdateDownloading) = 1 OrElse Interlocked.CompareExchange(_isCheckingUpdate, 1, 0) = 1 Then
@@ -69,7 +70,7 @@ Friend Module ModLauncherUpdate
         End Sub, "检查启动器更新", ThreadPriority.BelowNormal)
     End Sub
 
-    ''' <summary>启动时按“启动器更新”设置自动检查改版更新；原版通道只能手动切换，避免静默换掉改版。</summary>
+    ''' <summary>启动时按“启动器更新”设置自动检查 NSCL 更新；原版通道只能手动切换，避免静默换掉 NSCL。</summary>
     Friend Sub CheckOnStartup()
         If IsUpdateWaitingRestart OrElse GetUpdateChannel() <> 0 Then Return
         If Volatile.Read(_isUpdateDownloading) = 1 OrElse Interlocked.CompareExchange(_isCheckingUpdate, 1, 0) = 1 Then Return
@@ -89,24 +90,24 @@ Friend Module ModLauncherUpdate
             Try
                 CheckForkChannel(Automatic:=(Mode = 0))
             Catch ex As Exception
-                Logger.Warn(ex, "启动时检查改版更新失败")
+                Logger.Warn(ex, "启动时检查 NSCL 更新失败")
             Finally
                 Interlocked.Exchange(_isCheckingUpdate, 0)
             End Try
-        End Sub, "启动时检查改版更新", ThreadPriority.BelowNormal)
+        End Sub, "启动时检查 NSCL 更新", ThreadPriority.BelowNormal)
     End Sub
 
     Private Sub CheckForkChannel(Automatic As Boolean)
         Dim ReleaseInfo = GetLatestForkRelease()
         If ReleaseInfo.ForkVersion <= ForkUpdateVersion Then
-            If Not Automatic Then HintUi($"当前已是最新改版（改版序号 {ForkUpdateVersion}，基于 PCL {VersionBaseName}）。", HintType.Green)
+            If Not Automatic Then HintUi($"当前已是最新 NS Craft Launcher（版本 {ForkUpdateVersion}，基于 PCL {VersionBaseName}）。", HintType.Green)
             Return
         End If
         Dim Prompt As Action =
             Sub()
-                If Automatic OrElse MyMsgBox($"发现改版更新：{ReleaseInfo.Tag}{vbCrLf}当前改版序号：{ForkUpdateVersion}{vbCrLf}基于 PCL：{VersionBaseName}{vbCrLf}{vbCrLf}是否下载并安装？",
+                If Automatic OrElse MyMsgBox($"发现 NS Craft Launcher 更新：{ReleaseInfo.Tag}{vbCrLf}当前版本：{ForkUpdateVersion}{vbCrLf}基于 PCL：{VersionBaseName}{vbCrLf}{vbCrLf}是否下载并安装？",
                                              "检查更新", "立即更新", "稍后") = 1 Then
-                    StartUpdateDownload(ReleaseInfo, "改版")
+                    StartUpdateDownload(ReleaseInfo, "NS Craft Launcher")
                 End If
             End Sub
         RunInUi(Prompt)
@@ -120,8 +121,8 @@ Friend Module ModLauncherUpdate
         End If
         Dim Prompt As Action =
             Sub()
-                If MyMsgBox($"原版 PCL 最新正式版：{Tag}{vbCrLf}当前运行：Easier × PCL 改版（基于 PCL {VersionBaseName}）{vbCrLf}{vbCrLf}" &
-                            "将下载官方最新正式版并覆盖当前程序。切换后改版功能将不再可用，回到改版需要重新运行改装工具或下载改版包。是否继续？",
+                If MyMsgBox($"原版 PCL 最新正式版：{Tag}{vbCrLf}当前运行：NS Craft Launcher（基于 PCL {VersionBaseName}）{vbCrLf}{vbCrLf}" &
+                            "将下载官方最新正式版并覆盖当前程序。切换后 NSCL 功能将不再可用，回到 NSCL 需要重新下载发行版。是否继续？",
                             "切换到原版 PCL", "下载并切换", "取消", IsWarn:=True) = 1 Then
                     Dim ReleaseInfo As New PclUpdateReleaseInfo With {
                         .Tag = Tag,
@@ -136,7 +137,7 @@ Friend Module ModLauncherUpdate
 
     Private Sub StartUpdateDownload(ReleaseInfo As PclUpdateReleaseInfo, ChannelName As String)
         If IsUpdateWaitingRestart Then
-            HintUi("更新已经下载完成，将在退出 PCL 时安装。", HintType.Blue)
+            HintUi("更新已经下载完成，将在退出 NSCL 时安装。", HintType.Blue)
             Return
         End If
         If Interlocked.CompareExchange(_isUpdateDownloading, 1, 0) = 1 Then
@@ -188,13 +189,13 @@ Friend Module ModLauncherUpdate
                                 "更新", "立即重启", "稍后") = 1 Then
                         If HasDownloadingTask() AndAlso
                            MyMsgBox("仍有下载任务正在进行，立即重启将中断下载，是否仍要重启？", "更新", "仍要重启", "稍后", IsWarn:=True) = 2 Then
-                            Hint("更新将在退出 PCL 时自动安装。", HintType.Green)
+                            Hint("更新将在退出 NSCL 时自动安装。", HintType.Green)
                             Return
                         End If
                         _restartAfterUpdate = True
                         FrmMain.EndProgram(False)
                     Else
-                        Hint("更新将在退出 PCL 时自动安装。", HintType.Green)
+                        Hint("更新将在退出 NSCL 时自动安装。", HintType.Green)
                     End If
                 End Sub)
             Catch ex As Exception
@@ -233,12 +234,12 @@ Friend Module ModLauncherUpdate
 
     Private Sub EnsureExeDirectoryWritable()
         Dim Folder = IO.Path.GetDirectoryName(PathExe)
-        If String.IsNullOrEmpty(Folder) Then Throw New Exception("无法确定当前 PCL 所在目录。")
+        If String.IsNullOrEmpty(Folder) Then Throw New Exception("无法确定当前 NSCL 所在目录。")
         Dim Probe = IO.Path.Combine(Folder, ".pcl-update-write-test-" & Guid.NewGuid().ToString("N"))
         Try
             File.WriteAllBytes(Probe, New Byte() {0})
         Catch ex As Exception
-            Throw New Exception("当前 PCL 所在目录没有写入权限，请以管理员身份运行后再更新。", ex)
+            Throw New Exception("当前 NSCL 所在目录没有写入权限，请以管理员身份运行后再更新。", ex)
         Finally
             Try
                 If File.Exists(Probe) Then File.Delete(Probe)
@@ -254,14 +255,14 @@ Friend Module ModLauncherUpdate
             If Not Regex.IsMatch(If(ExpectedSha256, ""), "^[0-9a-fA-F]{64}$") Then Throw New Exception("更新参数中的文件校验值无效。")
             Dim CurrentExe = PathUtils.ToShortPath(Process.GetCurrentProcess().MainModule.FileName)
             If Not String.Equals(PathUtils.ToShortPath(OldFileName), CurrentExe, StringComparison.OrdinalIgnoreCase) Then
-                Throw New Exception("更新参数中的旧程序路径不是当前正在运行的 PCL。")
+                Throw New Exception("更新参数中的旧程序路径不是当前正在运行的 NSCL。")
             End If
-            If Not File.Exists(OldFileName) Then Throw New Exception("找不到要替换的旧版 PCL：" & OldFileName)
-            If Not File.Exists(NewFileName) Then Throw New Exception("找不到已下载的新版 PCL：" & NewFileName)
+            If Not File.Exists(OldFileName) Then Throw New Exception("找不到要替换的旧版 NSCL：" & OldFileName)
+            If Not File.Exists(NewFileName) Then Throw New Exception("找不到已下载的新版 NSCL：" & NewFileName)
             Dim OldFolder = PathUtils.ForCompare(PathUtils.ToShortPath(IO.Path.GetDirectoryName(OldFileName)))
             Dim NewFolder = PathUtils.ForCompare(PathUtils.ToShortPath(IO.Path.GetDirectoryName(NewFileName)))
             If Not String.Equals(OldFolder, NewFolder, StringComparison.OrdinalIgnoreCase) Then
-                Throw New Exception("更新文件必须与 PCL 位于同一目录。")
+                Throw New Exception("更新文件必须与 NSCL 位于同一目录。")
             End If
             Dim NewName = IO.Path.GetFileName(NewFileName)
             If Not Regex.IsMatch(NewName, "^\.pcl-update-[0-9a-fA-F]{32}\.exe$") Then
@@ -269,7 +270,7 @@ Friend Module ModLauncherUpdate
             End If
             Dim NewInfo As FileVersionInfo = FileVersionInfo.GetVersionInfo(NewFileName)
             If Not (If(NewInfo.ProductName, "")).StartsWithF("Plain Craft Launcher", True) Then
-                Throw New Exception("待替换的新文件不是 PCL。")
+                Throw New Exception("待替换的新文件不是 NSCL。")
             End If
             Try
                 Using OldProcess As Process = Process.GetProcessById(ProcessId)
@@ -293,7 +294,7 @@ Friend Module ModLauncherUpdate
             Try
                 File.Move(OldFileName, OldBackup)
             Catch ex As Exception
-                Throw New Exception("无法移开正在运行的旧版 PCL，更新未应用：" & ex.Message, ex)
+                Throw New Exception("无法移开正在运行的旧版 NSCL，更新未应用：" & ex.Message, ex)
             End Try
             Try
                 '新文件与 PCL 在同一目录（同一卷），移动是原子替换，避免复制中断留下半个可执行文件。
@@ -316,7 +317,7 @@ Friend Module ModLauncherUpdate
                 Process.Start(StartInfo)
             End If
         Catch ex As Exception
-            MsgBox("应用更新失败：" & ex.Message, MsgBoxStyle.Critical, "PCL 更新")
+            MsgBox("应用更新失败：" & ex.Message, MsgBoxStyle.Critical, "NSCL 更新")
         End Try
     End Sub
 
@@ -387,20 +388,20 @@ Friend Module ModLauncherUpdate
             Next
             ApiOk = True
         Catch ex As Exception
-            Logger.Warn(ex, "通过 GitHub API 获取改版发布失败，尝试读取发布页")
+            Logger.Warn(ex, "通过 GitHub API 获取 NSCL 发布失败，尝试读取发布页")
         End Try
         If ApiOk Then
-            If AllReleases.Count = 0 Then Throw New Exception("本仓库尚未发布任何正式改版更新。")
+            If AllReleases.Count = 0 Then Throw New Exception("本仓库尚未发布任何正式 NSCL 更新。")
             Dim Latest = AllReleases.OrderByDescending(Function(Item) Item.ForkVersion).First()
             If Latest.ForkVersion > ForkUpdateVersion AndAlso Not Latest.HasAsset Then
-                Throw New Exception($"最新改版发布 {Latest.Tag} 尚未上传 {ForkReleaseAsset}。")
+                Throw New Exception($"最新 NSCL 发布 {Latest.Tag} 尚未上传 {ForkReleaseAsset}。")
             End If
             Return Latest
         End If
 
         Dim LatestTag = GetLatestTagByRedirect($"https://github.com/{ForkRepository}/releases/latest")
         Dim Version As Integer
-        If Not TryParseForkTag(LatestTag, Version) Then Throw New Exception("无法识别改版发布标签：" & LatestTag)
+        If Not TryParseForkTag(LatestTag, Version) Then Throw New Exception("无法识别 NSCL 发布标签：" & LatestTag)
         Return New PclUpdateReleaseInfo With {
             .Tag = LatestTag,
             .ForkVersion = Version,
@@ -485,7 +486,8 @@ Friend Module ModLauncherUpdate
         Using Archive As ZipArchive = ZipFile.OpenRead(ZipPath)
             Dim Entry As ZipArchiveEntry = Nothing
             For Each Candidate As ZipArchiveEntry In Archive.Entries
-                If String.Equals(Candidate.Name, "Plain Craft Launcher 2.exe", StringComparison.OrdinalIgnoreCase) Then
+                If String.Equals(Candidate.Name, "NS Craft Launcher.exe", StringComparison.OrdinalIgnoreCase) OrElse
+                   String.Equals(Candidate.Name, "Plain Craft Launcher 2.exe", StringComparison.OrdinalIgnoreCase) Then
                     Entry = Candidate
                     Exit For
                 End If
@@ -499,7 +501,7 @@ Friend Module ModLauncherUpdate
                     End If
                 Next
             End If
-            If Entry Is Nothing Then Throw New Exception("更新包中没有找到 PCL 可执行文件。")
+            If Entry Is Nothing Then Throw New Exception("更新包中没有找到启动器可执行文件。")
             If Entry.Length > MaxUpdateExecutableSize Then Throw New Exception("更新包中的可执行文件过大，已拒绝解压。")
             If File.Exists(TargetPath) Then File.Delete(TargetPath)
             Using Source As Stream = Entry.Open()
@@ -518,15 +520,15 @@ Friend Module ModLauncherUpdate
         End Using
         Dim Info As FileVersionInfo = FileVersionInfo.GetVersionInfo(TargetPath)
         Dim ProductName = If(Info.ProductName, "")
-        If Not ProductName.StartsWithF("Plain Craft Launcher", True) Then
-            Throw New Exception("下载到的程序不是 PCL：" & ProductName)
+        If Not (ProductName.StartsWithF("Plain Craft Launcher", True) OrElse ProductName.StartsWithF("NS Craft Launcher", True)) Then
+            Throw New Exception("下载到的程序不是可识别的 NSCL / PCL：" & ProductName)
         End If
         If RequiredForkVersion > 0 Then
             Dim ExpectedStamp = "EasierX." & RequiredForkVersion
             Dim ProductVersion = If(Info.ProductVersion, "")
             If Not ProductVersion.StartsWithF(ExpectedStamp, True) OrElse
                (ProductVersion.Length > ExpectedStamp.Length AndAlso Char.IsDigit(ProductVersion(ExpectedStamp.Length))) Then
-                Throw New Exception($"下载的改版程序版本标记与发布标签不一致（需要 {ExpectedStamp}，实际 {ProductVersion}）。")
+                Throw New Exception($"下载的 NSCL 程序版本标记与发布标签不一致（需要 {ExpectedStamp}，实际 {ProductVersion}）。")
             End If
         End If
         If Not String.IsNullOrEmpty(RequiredOfficialVersion) Then

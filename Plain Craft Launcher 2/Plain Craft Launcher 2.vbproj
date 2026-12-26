@@ -7,7 +7,7 @@
     <ProjectTypeGuids>{60dc8134-eba5-43b8-bcc9-bb4bc16c2548};{F184B08F-C81C-45F6-A57F-5ABD9991F28F}</ProjectTypeGuids>
     <OutputType>WinExe</OutputType>
     <RootNamespace>PCL</RootNamespace>
-    <AssemblyName>Plain Craft Launcher 2</AssemblyName>
+    <AssemblyName>NS Craft Launcher</AssemblyName>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <MyType>Custom</MyType>
     <IsWebBootstrapper>false</IsWebBootstrapper>
@@ -224,6 +224,7 @@
     <Compile Include="Modules\Minecraft\UpdateTaskLoaders.vb" />
     <Compile Include="Modules\Minecraft\UpdateRunLog.vb" />
     <Compile Include="Modules\Base\ModLauncherUpdate.vb" />
+    <Compile Include="Modules\Base\ModPclTakeover.vb" />
     <Compile Include="Modules\ThirdParty\DragHelper.vb" />
     <Compile Include="My Project\Resources.Designer.vb">
       <AutoGen>True</AutoGen>
@@ -778,6 +779,9 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Images\icon.ico" />
+    <Resource Include="Images\TitleLogo.png" />
+    <Resource Include="Images\NSCLMark.png" />
+    <Resource Include="Images\NSCLFullLogo.png" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Resources\Font.ttf" />

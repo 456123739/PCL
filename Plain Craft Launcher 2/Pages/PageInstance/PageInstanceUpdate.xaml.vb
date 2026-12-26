@@ -73,7 +73,7 @@ Public Class PageInstanceUpdate
         BtnCopyUpdateLog.IsEnabled = True
         _runLog.Write("====== 整合包更新日志 ======")
         _runLog.Write("实例：" & If(Request?.Instance?.Name, ""))
-        _runLog.Write("PCL 版本：" & VersionDisplay & " (" & VersionCode & ")")
+        _runLog.Write("NSCL 版本：" & VersionDisplay & " (" & VersionCode & ")")
         If Request IsNot Nothing Then
             _runLog.Write("目标实例：" & If(Request.Instance?.Name, ""))
             Try
@@ -1209,7 +1209,7 @@ Public Class PageInstanceUpdate
         Try
             Dim Plan = _session.Plan
             Dim Text As New System.Text.StringBuilder()
-            Text.AppendLine("PCL 整合包增量更新完整诊断")
+            Text.AppendLine("NSCL 整合包增量更新完整诊断")
             Text.AppendLine($"实例：{_session.Instance.Name}")
             Text.AppendLine($"更新包：{_session.Package.Info.DisplayName} {_session.Package.Info.Version}")
             Text.AppendLine($"新增 {Plan.AddCount}，覆盖 {Plan.ModifyCount}，删除 {Plan.DeleteCount}，跳过 {Plan.SkipCount}，不变 {Plan.UnchangedCount}")

@@ -46,7 +46,7 @@ Public Class PageLoginMsSkin
 
     '退出登录
     Private Sub BtnExit_Click() Handles BtnExit.Click
-        If MyMsgBox("当前改版与原版 PCL 共用账号存储。退出登录会同时清除原版 PCL 的当前正版登录缓存（账号列表仍保留）。是否继续？",
+        If MyMsgBox("NSCL 与原版 PCL 共用账号存储。退出登录会同时清除原版 PCL 的当前正版登录缓存（账号列表仍保留）。是否继续？",
                     "退出登录", "退出登录", "取消", IsWarn:=True) = 2 Then Return
         Settings.Set("CacheMsV2OAuthRefresh", "")
         Settings.Set("CacheMsV2Access", "")
@@ -174,7 +174,7 @@ Retry:
                     McLoginMsLoader.WaitForExit(GetLoginData())
                 End If
                 If String.IsNullOrEmpty(OAuthClientId) Then
-                    Hint("当前改版复用原版 PCL 缓存，披风列表来自已保存的账号资料；如需在线刷新请先在原版 PCL 中刷新。", HintType.Green)
+                    Hint("NSCL 复用原版 PCL 缓存，披风列表来自已保存的账号资料；如需在线刷新请先在原版 PCL 中刷新。", HintType.Green)
                 Else
                     Hint("已刷新披风列表！", HintType.Green)
                 End If

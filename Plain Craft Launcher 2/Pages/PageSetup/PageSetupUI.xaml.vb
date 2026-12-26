@@ -28,14 +28,7 @@ Public Class PageSetupUI
 
         SliderLoad()
 
-        If BuildType = BuildTypes.Release Then PanLauncherHide.Visibility = Visibility.Visible
-
-        '设置解锁
-        If Not RadioLauncherTheme8.IsEnabled Then LabLauncherTheme8Copy.ToolTip = $"累积赞助达到 ¥23.33 后，在爱发电私信发送【土豆 {Identify}】以解锁。" & vbCrLf & "右键打开赞助页面，如果觉得 PCL 做得还不错就支持一下吧 =w=！"
-        RadioLauncherTheme8.ToolTip = $"累积赞助达到 ¥23.33 后，在爱发电私信发送【土豆 {Identify}】以解锁"
-        If Not RadioLauncherTheme9.IsEnabled Then LabLauncherTheme9Copy.ToolTip = "· 反馈一个 Bug，在标记为 [完成] 后回复识别码要求解锁（右键打开反馈页面）" & vbCrLf & "· 提交一个 Pull Request 或主页预设，在标记为 [完成] 后回复识别码要求解锁"
-        RadioLauncherTheme9.ToolTip = "· 反馈一个 Bug，在标记为 [完成] 后回复识别码要求解锁" & vbCrLf & "· 提交一个 Pull Request 或主页预设，在标记为 [完成] 后回复识别码要求解锁"
-        '极客蓝的处理在 ThemeCheck 中
+        'NSCL 全部主题与自定义配色均已开放。
 
     End Sub
     Public Sub Refresh()
@@ -73,7 +66,7 @@ Public Class PageSetupUI
 
     '背景图片
     Private Sub BtnUIBgOpen_Click(sender As Object, e As EventArgs) Handles BtnBackgroundOpen.Click
-        OpenExplorer(Paths.Base & "PCL\Pictures\")
+        OpenExplorer(Paths.BaseThenName & "Pictures\")
     End Sub
     Private Sub BtnBackgroundRefresh_Click(sender As Object, e As EventArgs) Handles BtnBackgroundRefresh.Click
         BackgroundRefresh(True, True)
@@ -97,7 +90,7 @@ Public Class PageSetupUI
     End Sub
     Private Sub BtnBackgroundClear_Click(sender As Object, e As EventArgs) Handles BtnBackgroundClear.Click
         If MyMsgBox("即将删除背景图片文件夹中的所有文件。" & vbCrLf & "此操作不可撤销，是否确定？", "警告",, "取消", IsWarn:=True) = 1 Then
-            DirectoryUtils.Delete(Paths.Base & "PCL\Pictures")
+            DirectoryUtils.Delete(Paths.BaseThenName & "Pictures")
             BackgroundRefresh(False, True)
             Hint("背景图片已清空！", HintType.Green)
         End If
@@ -111,9 +104,9 @@ Public Class PageSetupUI
         Try
 
             '获取可用的图片文件
-            DirectoryUtils.Create(Paths.Base & "PCL\Pictures\")
+            DirectoryUtils.Create(Paths.BaseThenName & "Pictures\")
             Dim Pic As New List(Of String)
-            For Each File In DirectoryUtils.EnumerateFiles(Paths.Base & "PCL\Pictures\", True)
+            For Each File In DirectoryUtils.EnumerateFiles(Paths.BaseThenName & "Pictures\", True)
                 Dim Extension As String = PathUtils.GetExtension(File)
                 If Extension <> "ini" AndAlso Extension <> "db" Then Pic.Add(File) '文件夹可能会被加入 .ini 和 thumbs.db
             Next
@@ -157,7 +150,7 @@ Public Class PageSetupUI
     Private Sub BtnLogoChange_Click(sender As Object, e As EventArgs) Handles BtnLogoChange.Click
         Dim FileName As String = Dialogs.SelectFile("选择图片", False, filter:={({"png", "jpg", "jpeg", "gif", "webp"}, "常用图片文件")}).FirstOrDefault()
         If String.IsNullOrEmpty(FileName) Then Return
-        Dim TargetPath As String = Paths.Base & "PCL\Logo.png"
+        Dim TargetPath As String = Paths.BaseThenName & "Logo.png"
         Try
             '复制文件
             FileUtils.Copy(FileName, TargetPath)
@@ -177,7 +170,7 @@ Public Class PageSetupUI
         If Not (AniControlEnabled = 0 AndAlso e.RaiseByMouse) Then Return
 Refresh:
         '已有图片则不再选择
-        Dim TargetPath As String = Paths.Base & "PCL\Logo.png"
+        Dim TargetPath As String = Paths.BaseThenName & "Logo.png"
         If FileUtils.Exists(TargetPath) Then
             Try
                 FrmMain.ImageTitleLogo.Source = Nothing '防止因为 Source 属性前后的值相同而不更新 (#5628)
@@ -214,7 +207,7 @@ Refresh:
     End Sub
     Private Sub BtnLogoDelete_Click(sender As Object, e As EventArgs) Handles BtnLogoDelete.Click
         Try
-            FileUtils.Delete(Paths.Base & "PCL\Logo.png")
+            FileUtils.Delete(Paths.BaseThenName & "Logo.png")
             RadioLogoType1.SetChecked(True, True)
             Hint("标题栏图片已清空！", HintType.Green)
         Catch ex As Exception
@@ -224,7 +217,7 @@ Refresh:
 
     '背景音乐
     Private Sub BtnMusicOpen_Click(sender As Object, e As EventArgs) Handles BtnMusicOpen.Click
-        OpenExplorer(Paths.Base & "PCL\Musics\")
+        OpenExplorer(Paths.BaseThenName & "Musics\")
     End Sub
     Private Sub BtnMusicRefresh_Click(sender As Object, e As EventArgs) Handles BtnMusicRefresh.Click
         MusicRefreshPlay(True)
@@ -236,7 +229,7 @@ Refresh:
             PanMusicDetail.Visibility = Visibility.Visible
             BtnMusicClear.Visibility = Visibility.Visible
             CardMusic.Title = "背景音乐（" &
-                DirectoryUtils.EnumerateFiles(Paths.Base & "PCL\Musics\", True).Count(Function(f) Not {"ini", "jpg", "txt", "cfg", "lrc", "db", "png"}.Contains(PathUtils.GetExtension(f))) &
+                DirectoryUtils.EnumerateFiles(Paths.BaseThenName & "Musics\", True).Count(Function(f) Not {"ini", "jpg", "txt", "cfg", "lrc", "db", "png"}.Contains(PathUtils.GetExtension(f))) &
                 " 首）"
         Else
             PanMusicVolume.Visibility = Visibility.Collapsed
@@ -258,13 +251,13 @@ Refresh:
                 Thread.Sleep(200)
                 '删除文件
                 Try
-                    DirectoryUtils.Delete(Paths.Base & "PCL\Musics")
+                    DirectoryUtils.Delete(Paths.BaseThenName & "Musics")
                     Hint("背景音乐已删除！", HintType.Green)
                 Catch ex As Exception
                     Logger.Error(ex, "删除背景音乐失败", LogBehavior.Alert)
                 End Try
                 Try
-                    DirectoryUtils.Create(Paths.Base & "PCL\Musics\")
+                    DirectoryUtils.Create(Paths.BaseThenName & "Musics\")
                     RunInUi(Sub() MusicRefreshPlay(False))
                 Catch ex As Exception
                     Logger.Error(ex, "重建背景音乐文件夹失败", LogBehavior.Alert)
@@ -284,12 +277,12 @@ Refresh:
     '主页
     Private Sub BtnCustomFile_Click(sender As Object, e As EventArgs) Handles BtnCustomFile.Click
         Try
-            If FileUtils.Exists(Paths.Base & "PCL\Custom.xaml") Then
+            If FileUtils.Exists(Paths.BaseThenName & "Custom.xaml") Then
                 If MyMsgBox("当前已存在布局文件，继续生成教学文件将会覆盖现有布局文件！", "覆盖确认", "继续", "取消", IsWarn:=True) = 2 Then Return
             End If
-            ExtractResources(Paths.Base & "PCL\Custom.xaml", "Custom")
+            ExtractResources(Paths.BaseThenName & "Custom.xaml", "Custom")
             Hint("教学文件已生成！", HintType.Green)
-            OpenExplorer(Paths.Base & "PCL\Custom.xaml")
+            OpenExplorer(Paths.BaseThenName & "Custom.xaml")
         Catch ex As Exception
             Logger.Error(ex, "生成教学文件失败")
         End Try
@@ -299,12 +292,12 @@ Refresh:
         Hint("已刷新主页！", HintType.Green)
     End Sub
     Private Sub BtnCustomTutorial_Click(sender As Object, e As EventArgs) Handles BtnCustomTutorial.Click
-        MyMsgBox("1. 点击 生成教学文件 按钮，这会在 PCL 文件夹下生成 Custom.xaml 布局文件。" & vbCrLf &
+        MyMsgBox("1. 点击 生成教学文件 按钮，这会在 NSCL 文件夹下生成 Custom.xaml 布局文件。" & vbCrLf &
                  "2. 使用记事本等工具打开这个文件并进行修改，修改完记得保存。" & vbCrLf &
                  "3. 点击 刷新主页 按钮，查看主页现在长啥样了。" & vbCrLf &
                  vbCrLf &
                  "你可以在生成教学文件后直接刷新主页，对照着进行修改，更有助于理解。" & vbCrLf &
-                 "直接将主页文件拖进 PCL 窗口也可以快捷加载。", "主页自定义教程")
+                 "直接将主页文件拖进 NSCL 窗口也可以快捷加载。", "主页自定义教程")
     End Sub
     Public Shared Sub OnMainPageTypeChanged()
         If FrmSetupUI Is Nothing Then Return
@@ -321,7 +314,7 @@ Refresh:
                 FrmSetupUI.PanCustomNet.Visibility = Visibility.Collapsed
                 FrmSetupUI.HintCustom.Visibility = Visibility.Visible
                 FrmSetupUI.HintCustomWarn.Visibility = If(Settings.Get(Of Boolean)("HintCustomWarn"), Visibility.Collapsed, Visibility.Visible)
-                FrmSetupUI.HintCustom.Text = $"从 PCL 文件夹下的 Custom.xaml 读取主页内容。{vbCrLf}你可以手动编辑该文件，向主页添加文本、图片、常用网站、快捷启动等功能。"
+                FrmSetupUI.HintCustom.Text = $"从 NSCL 文件夹下的 Custom.xaml 读取主页内容。{vbCrLf}你可以手动编辑该文件，向主页添加文本、图片、常用网站、快捷启动等功能。"
                 CustomEventService.SetEventType(FrmSetupUI.HintCustom, CustomEvent.EventType.None)
             Case 2 '联网
                 FrmSetupUI.PanCustomPreset.Visibility = Visibility.Collapsed
@@ -342,11 +335,19 @@ Refresh:
         FrmSetupUI.CardCustom.TriggerForceResize()
     End Sub
     Private Sub BtnCustomFolder_Click(sender As Object, e As MouseButtonEventArgs) Handles BtnCustomFolder.Click
-        Dim CustomPath As String = Paths.Base & "PCL\Custom.xaml"
+        Dim CustomPath As String = Paths.BaseThenName & "Custom.xaml"
         If FileUtils.Exists(CustomPath) Then
             OpenExplorer(CustomPath)
         Else
-            OpenExplorer(Paths.Base & "PCL\")
+            OpenExplorer(Paths.BaseThenName)
+        End If
+    End Sub
+    Private Sub BtnTakeoverPcl_Click(sender As Object, e As MouseButtonEventArgs) Handles BtnTakeoverPcl.Click
+        Dim FileName As String = Dialogs.SelectFile("选择原 PCL 的快捷方式或程序", False,
+                                                    filter:={({"lnk", "exe"}, "原 PCL 快捷方式或程序")}).FirstOrDefault()
+        If String.IsNullOrEmpty(FileName) Then Return
+        If Not ModPclTakeover.TryImportFromPath(FileName) Then
+            Hint("这不是可识别的原版 PCL 快捷方式或程序。也可以直接把原 PCL 快捷方式拖进主窗口。", HintType.Red)
         End If
     End Sub
 
@@ -364,7 +365,7 @@ Refresh:
             RadioLauncherTheme5.Checked = True
         End If
     End Sub
-    Private Sub LabLauncherTheme11Click_MouseLeftButtonUp() Handles LabLauncherTheme11Click.MouseLeftButtonUp, RadioLauncherTheme11.MouseRightButtonUp
+    Private Sub LabLauncherTheme11Click_MouseLeftButtonUp() Handles LabLauncherTheme11Click.MouseLeftButtonUp
         If LabLauncherTheme11Click.Visibility = Visibility.Collapsed OrElse If(LabLauncherTheme11Click.ToolTip, "").ToString.Contains("点击") Then
             If MyMsgBox(
                 "1. 不爬取或攻击相关服务或网站，不盗取相关账号，没有谜题可以或需要以此来解决。" & vbCrLf &
@@ -377,10 +378,10 @@ Refresh:
             End If
         End If
     End Sub
-    Private Sub LabLauncherTheme8Copy_MouseRightButtonUp() Handles LabLauncherTheme8Copy.MouseRightButtonUp, RadioLauncherTheme8.MouseRightButtonUp
+    Private Sub LabLauncherTheme8Copy_MouseRightButtonUp() Handles LabLauncherTheme8Copy.MouseRightButtonUp
         OpenWebsite("https://meloong.com/afd/a/LTCat")
     End Sub
-    Private Sub LabLauncherTheme9Copy_MouseRightButtonUp() Handles LabLauncherTheme9Copy.MouseRightButtonUp, RadioLauncherTheme9.MouseRightButtonUp
+    Private Sub LabLauncherTheme9Copy_MouseRightButtonUp() Handles LabLauncherTheme9Copy.MouseRightButtonUp
         PageOtherLeft.TryFeedback()
     End Sub
 

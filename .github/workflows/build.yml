@@ -89,7 +89,7 @@ jobs:
         $m = [regex]::Match($src, 'ForkUpdateVersionStamp As String = "([^"]+)"')
         if (-not $m.Success) { throw "ForkUpdateVersionStamp not found" }
         $stamp = $m.Groups[1].Value
-        $pcl = "Plain Craft Launcher 2\obj\Release\Plain Craft Launcher 2.exe"
+        $pcl = "Plain Craft Launcher 2\obj\Release\NS Craft Launcher.exe"
         $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $pcl))
         Write-Host "ProductVersion=$($vi.ProductVersion); expectedStamp=$stamp"
         if ($vi.ProductVersion -ne $stamp) { throw "AssemblyInformationalVersion is '$($vi.ProductVersion)', expected exactly '$stamp'" }
@@ -114,7 +114,7 @@ jobs:
       run: |
         $probe = Join-Path $env:RUNNER_TEMP "easierx-download-smoke.json"
         if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Force }
-        $pcl = (Resolve-Path "Plain Craft Launcher 2\obj\Release\Plain Craft Launcher 2.exe").Path
+        $pcl = (Resolve-Path "Plain Craft Launcher 2\obj\Release\NS Craft Launcher.exe").Path
         $p = Start-Process -FilePath $pcl -ArgumentList @("--download-smoke", "`"$probe`"") -PassThru
         if (-not $p.WaitForExit(240000)) {
           try { $p.Kill() } catch {}
@@ -131,11 +131,60 @@ jobs:
         }
         Write-Host "MC download channel OK: $($r.versionCount) versions from $($r.sourceName); latest release $($r.latestRelease)"
 
+    - name: Smoke test PCL data takeover
+      if: matrix.configuration == 'Release'
+      shell: pwsh
+      run: |
+        $pcl = (Resolve-Path "Plain Craft Launcher 2\obj\Release\NS Craft Launcher.exe").Path
+        $work = Join-Path $env:RUNNER_TEMP ("nscl-takeover-" + [guid]::NewGuid().ToString("N"))
+        $old = Join-Path $work "old-pcl"
+        $oldData = Join-Path $old "PCL"
+        $game = Join-Path $old ".minecraft"
+        $newData = Join-Path (Split-Path $pcl) "NSCL"
+        $oldAppData = Join-Path $env:APPDATA "PCL"
+        $newAppData = Join-Path $env:APPDATA "NSCL"
+        try {
+          New-Item -ItemType Directory -Force -Path (Join-Path $oldData "Pictures"), (Join-Path $oldData "Musics"), (Join-Path $game "versions\demo"), $oldAppData | Out-Null
+          Set-Content -LiteralPath (Join-Path $oldData "Setup.ini") -Encoding UTF8 -Value @("LaunchFolderSelect:`$\.minecraft", "UiLauncherTheme:0", "TakeoverSmoke:old")
+          Set-Content -LiteralPath (Join-Path $oldData "Pictures\smoke.png") -Value "smoke-picture"
+          Set-Content -LiteralPath (Join-Path $oldData "Musics\smoke.txt") -Value "smoke-music"
+          Set-Content -LiteralPath (Join-Path $oldData "Custom.xaml") -Value "<StackPanel/>"
+          Set-Content -LiteralPath (Join-Path $oldData "Logo.png") -Value "logo"
+          Set-Content -LiteralPath (Join-Path $oldData "hints.txt") -Value "hints"
+          Set-Content -LiteralPath (Join-Path $oldAppData "CustomSkin.png") -Value "skin"
+          if (Test-Path -LiteralPath $newData) { Remove-Item -LiteralPath $newData -Recurse -Force }
+          if (Test-Path -LiteralPath $newAppData) { Remove-Item -LiteralPath $newAppData -Recurse -Force }
+          $probe = Join-Path $work "result.json"
+          $p = Start-Process -FilePath $pcl -ArgumentList @("--takeover-smoke", "`"$old`"", "`"$probe`"") -Wait -PassThru
+          if (-not (Test-Path -LiteralPath $probe)) { throw "PCL takeover smoke produced no result (exit code $($p.ExitCode))" }
+          $raw = Get-Content -LiteralPath $probe -Raw
+          Write-Host $raw
+          if ($p.ExitCode -ne 0) { throw "PCL takeover smoke failed with exit code $($p.ExitCode)" }
+          $r = $raw | ConvertFrom-Json
+          if (-not $r.success) { throw "PCL takeover smoke reported failure: $($r.notice)" }
+          $expectedGame = (Resolve-Path -LiteralPath $game).Path.TrimEnd('\') + '\'
+          if ($r.launchFolderSelect -ne $expectedGame) { throw "LaunchFolderSelect was '$($r.launchFolderSelect)', expected '$expectedGame'" }
+          if (@($r.gameFolders) -notcontains $expectedGame) { throw "Imported game folders do not include $expectedGame" }
+          foreach ($relative in @("Setup.ini", "Custom.xaml", "Logo.png", "hints.txt", "Pictures\smoke.png", "Musics\smoke.txt", "PCL-Takeover.ini")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $newData $relative))) { throw "Takeover did not copy $relative" }
+          }
+          if (Test-Path -LiteralPath (Join-Path $newData ".minecraft")) { throw "Takeover copied the Minecraft directory instead of referencing it" }
+          $setup = Get-Content -LiteralPath (Join-Path $newData "Setup.ini") -Raw
+          if ($setup -notmatch "NSCLImportFolders:") { throw "NSCLImportFolders was not written" }
+          if ($setup -notmatch "TakeoverSmoke:old") { throw "Old Setup.ini values were not inherited" }
+          if (-not (Test-Path -LiteralPath (Join-Path $newAppData "CustomSkin.png"))) { throw "Takeover did not import AppData CustomSkin.png" }
+          Write-Host "PCL takeover smoke OK: $($r.copiedFiles) files copied, $($r.gameFolders.Count) game folder(s) linked."
+        } finally {
+          foreach ($path in @($work, $oldAppData, $newAppData)) {
+            try { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } } catch {}
+          }
+        }
+
     - name: Build PCL Patcher
       if: matrix.configuration == 'Release'
       shell: pwsh
       run: |
-        $pcl = "Plain Craft Launcher 2\obj\Release\Plain Craft Launcher 2.exe"
+        $pcl = "Plain Craft Launcher 2\obj\Release\NS Craft Launcher.exe"
         if (!(Test-Path $pcl)) { throw "PCL Release build output not found: $pcl" }
         $payloadDir = "Tools\PCLPatcher\payload"
         New-Item -ItemType Directory -Force $payloadDir | Out-Null
@@ -185,4 +234,4 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         name: ${{ matrix.configuration }} ${{ env.describe }}
-        path: Plain Craft Launcher 2\obj\${{ matrix.configuration }}\Plain Craft Launcher 2.exe
+        path: Plain Craft Launcher 2\obj\${{ matrix.configuration }}\NS Craft Launcher.exe

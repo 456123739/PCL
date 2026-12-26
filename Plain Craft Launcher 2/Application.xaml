@@ -19,26 +19,27 @@
             <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
 
             <!-- 颜色表 -->
-            <SolidColorBrush x:Key="ColorBrush1">#343d4a</SolidColorBrush>
-            <SolidColorBrush x:Key="ColorBrush2">#0b5bcb</SolidColorBrush>
-            <SolidColorBrush x:Key="ColorBrush3">#1370f3</SolidColorBrush>
-            <SolidColorBrush x:Key="ColorBrush4">#4890f5</SolidColorBrush>
-            <SolidColorBrush x:Key="ColorBrush5">#96c0f9</SolidColorBrush>
-            <SolidColorBrush x:Key="ColorBrush6">#d5e6fd</SolidColorBrush>
-            <SolidColorBrush x:Key="ColorBrush7">#e0eafd</SolidColorBrush>
-            <SolidColorBrush x:Key="ColorBrush8">#eaf2fe</SolidColorBrush>
-            <SolidColorBrush x:Key="ColorBrushBg0">#96c0f9</SolidColorBrush>
-            <SolidColorBrush x:Key="ColorBrushBg1">#bee0eafd</SolidColorBrush>
-            <Color x:Key="ColorObject1">#343d4a</Color>
-            <Color x:Key="ColorObject2">#0b5bcb</Color>
-            <Color x:Key="ColorObject3">#1370f3</Color>
-            <Color x:Key="ColorObject4">#4890f5</Color>
-            <Color x:Key="ColorObject5">#96c0f9</Color>
-            <Color x:Key="ColorObject6">#d5e6fd</Color>
-            <Color x:Key="ColorObject7">#e0eafd</Color>
-            <Color x:Key="ColorObject8">#eaf2fe</Color>
-            <Color x:Key="ColorObjectBg0">#96c0f9</Color>
-            <Color x:Key="ColorObjectBg1">#bee0eafd</Color>
+            <!-- NSCL 水墨青默认色阶（启动首帧即生效，随后由 ThemeRefresh 刷新） -->
+            <SolidColorBrush x:Key="ColorBrush1">#333c3d</SolidColorBrush>
+            <SolidColorBrush x:Key="ColorBrush2">#34767f</SolidColorBrush>
+            <SolidColorBrush x:Key="ColorBrush3">#4398a3</SolidColorBrush>
+            <SolidColorBrush x:Key="ColorBrush4">#5cb1bc</SolidColorBrush>
+            <SolidColorBrush x:Key="ColorBrush5">#a8d6dc</SolidColorBrush>
+            <SolidColorBrush x:Key="ColorBrush6">#dbeef0</SolidColorBrush>
+            <SolidColorBrush x:Key="ColorBrush7">#edf6f8</SolidColorBrush>
+            <SolidColorBrush x:Key="ColorBrush8">#f4fafb</SolidColorBrush>
+            <SolidColorBrush x:Key="ColorBrushBg0">#89bec4</SolidColorBrush>
+            <SolidColorBrush x:Key="ColorBrushBg1">#beedf6f8</SolidColorBrush>
+            <Color x:Key="ColorObject1">#333c3d</Color>
+            <Color x:Key="ColorObject2">#34767f</Color>
+            <Color x:Key="ColorObject3">#4398a3</Color>
+            <Color x:Key="ColorObject4">#5cb1bc</Color>
+            <Color x:Key="ColorObject5">#a8d6dc</Color>
+            <Color x:Key="ColorObject6">#dbeef0</Color>
+            <Color x:Key="ColorObject7">#edf6f8</Color>
+            <Color x:Key="ColorObject8">#f4fafb</Color>
+            <Color x:Key="ColorObjectBg0">#89bec4</Color>
+            <Color x:Key="ColorObjectBg1">#beedf6f8</Color>
             <SolidColorBrush x:Key="ColorBrushGray1">#404040</SolidColorBrush>
             <SolidColorBrush x:Key="ColorBrushGray2">#737373</SolidColorBrush>
             <SolidColorBrush x:Key="ColorBrushGray3">#8c8c8c</SolidColorBrush>

@@ -1,12 +1,12 @@
-# PCL 改装工具（可回退覆盖）
+# NS Craft Launcher 接入工具（PCLPatcher，可回退覆盖）
 
-本工具不是另一个启动器，而是一个覆盖安装器：它把本项目构建出的 PCL（基于 PCL 2.99.2.0 源码直接加入功能）覆盖到用户现有的 PCL 程序上。用户不需要重新配置实例，也不会改动 `.minecraft`。
+本工具不是另一个启动器，而是一个覆盖安装器：它把本项目构建出的 NS Craft Launcher（NSCL，基于 PCL 2.99.2.0 源码加入功能）覆盖到用户现有的 PCL 程序上。用户不需要重新配置实例，也不会改动 `.minecraft`。覆盖后首次启动 NSCL 时，会自动接手原 `PCL\` 本地数据。
 
 ## 使用
 
 1. 运行 `PCLPatcher.exe`（需要 .NET Framework 4.8）。
 2. 把用户的 **PCL 快捷方式（.lnk）** 拖到窗口里，或点击“选择 PCL 快捷方式…”。
-3. 工具会解析快捷方式，确认目标是 PCL，先把目标 exe 完整备份，再原子覆盖为本工具内置的 PCL 构建。
+3. 工具会解析快捷方式，确认目标是官方 PCL，先把目标 exe 完整备份，再原子覆盖为本工具内置的 NSCL 构建。
 4. 升级完成后，从原来的 PCL 快捷方式启动即可看到新增的“更多 → 日志”页，以及更新页中的进度和详细执行日志。
 5. 如需回退，点击“还原上次升级”。工具只还原 PCL 程序文件，不还原 `PCL\Setup.ini` 等配置、日志或存档。
 
@@ -35,7 +35,7 @@
 `.github/workflows/build.yml` 的 Release 任务会完成以下步骤：
 
 1. 构建 PCL；
-2. 把当前 Release 的 `Plain Craft Launcher 2.exe` 作为 payload，生成 `payload.info`（版本、commit、SHA256、大小）；
+2. 把当前 Release 的 `NS Craft Launcher.exe` 作为 payload，生成 `payload.info`（版本、commit、SHA256、大小）；
 3. 构建 `PCLPatcher.exe`（payload 以嵌入资源的形式打进单个 exe）；
 4. 使用仓库自带的 `最新正式版.zip` 解压出 PCL，创建真实 `.lnk`，运行 `PCLPatcher.exe --self-test <lnk> <report>`，验证“快捷方式解析 → 备份 → 覆盖 → 校验 → 中断状态恢复 → 还原”全流程；
 5. 上传单文件 `PCLPatcher.exe` 产物。
@@ -44,7 +44,7 @@
 
 ```powershell
 msbuild "Plain Craft Launcher 2\Plain Craft Launcher 2.vbproj" -p:Configuration=Release
-$pcl = "Plain Craft Launcher 2\obj\Release\Plain Craft Launcher 2.exe"
+$pcl = "Plain Craft Launcher 2\obj\Release\NS Craft Launcher.exe"
 $payloadDir = "Tools\PCLPatcher\payload"
 New-Item -ItemType Directory -Force $payloadDir | Out-Null
 Copy-Item -LiteralPath $pcl -Destination (Join-Path $payloadDir "PCL.payload") -Force

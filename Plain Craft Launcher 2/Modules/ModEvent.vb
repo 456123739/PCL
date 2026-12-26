@@ -298,7 +298,7 @@ Public Class CustomEvent
                 Case EventType.下载文件
                     Arg0 = Arg0.Replace("\", "/")
                     If Not (Arg0.StartsWithF("http://", True) OrElse Arg0.StartsWithF("https://", True)) Then
-                        MyMsgBox("EventData 必须为以 http:// 或 https:// 开头的网址。" & vbCrLf & "PCL 不支持其他乱七八糟的下载协议。", "事件执行失败")
+                        MyMsgBox("EventData 必须为以 http:// 或 https:// 开头的网址。" & vbCrLf & "NSCL 不支持其他乱七八糟的下载协议。", "事件执行失败")
                         Return
                     End If
                     If Not SafetyConfirm("即将从该网址下载文件：" & vbCrLf & Arg0) Then Return
@@ -336,7 +336,7 @@ Public Class CustomEvent
                     UpdateCheckByButton()
 
                 Case Else
-                    MyMsgBox("未知的事件类型：" & Type & vbCrLf & "请检查事件类型填写是否正确，或者 PCL 是否为最新版本。", "事件执行失败")
+                    MyMsgBox("未知的事件类型：" & Type & vbCrLf & "请检查事件类型填写是否正确，或者 NSCL 是否为最新版本。", "事件执行失败")
             End Select
         Catch ex As Exception
             Logger.Error(ex, $"事件执行失败（{Type}, {Arg}）", LogBehavior.Alert)
@@ -383,20 +383,20 @@ Public Class CustomEvent
         RelativeUrl = RelativeUrl.Replace("/", "\").Lower.TrimStart("\")
 
         '确认实际路径
-        Dim Location As String, WorkingDir As String = Paths.Base & "PCL"
+        Dim Location As String, WorkingDir As String = Paths.BaseThenName
         HelpTryExtract()
         If RelativeUrl.Contains(":\") Then
             '绝对路径
             Location = RelativeUrl
             Logger.Info($"自定义事件中由绝对路径{Type}：{Location}")
-        ElseIf FileUtils.Exists(Paths.Base & "PCL\" & RelativeUrl) Then
-            '相对 PCL 文件夹的路径
-            Location = Paths.Base & "PCL\" & RelativeUrl
-            Logger.Info($"自定义事件中由相对 PCL 文件夹的路径{Type}：{Location}")
-        ElseIf FileUtils.Exists(Paths.Base & "PCL\Help\" & RelativeUrl) Then
+        ElseIf FileUtils.Exists(Paths.BaseThenName & RelativeUrl) Then
+            '相对 NSCL 数据文件夹的路径
+            Location = Paths.BaseThenName & RelativeUrl
+            Logger.Info($"自定义事件中由相对 NSCL 数据文件夹的路径{Type}：{Location}")
+        ElseIf FileUtils.Exists(Paths.BaseThenName & "Help\" & RelativeUrl) Then
             '相对 PCL 本地帮助文件夹的路径
-            Location = Paths.Base & "PCL\Help\" & RelativeUrl
-            WorkingDir = Paths.Base & "PCL\Help\"
+            Location = Paths.BaseThenName & "Help\" & RelativeUrl
+            WorkingDir = Paths.BaseThenName & "Help\"
             Logger.Info($"自定义事件中由相对 PCL 本地帮助文件夹的路径{Type}：{Location}")
         ElseIf Type = EventType.打开帮助 AndAlso FileUtils.Exists(PathTemp & "Help\" & RelativeUrl) Then
             '相对 PCL 自带帮助文件夹的路径
