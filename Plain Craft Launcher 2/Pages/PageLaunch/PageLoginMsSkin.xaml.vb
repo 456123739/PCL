@@ -170,9 +170,14 @@ Retry:
                 If McLaunchLoader.State = LoadState.Loading Then
                     McLoginMsLoader.WaitForExit()
                 Else
-                    McLoginMsLoader.WaitForExit(GetLoginData(), IsForceRestart:=True)
+                    '没有 Client ID 时无法强制重新认证；复用尚未过期的缓存并读取已保存的账号资料。
+                    McLoginMsLoader.WaitForExit(GetLoginData())
                 End If
-                Hint("已刷新披风列表！", HintType.Green)
+                If String.IsNullOrEmpty(OAuthClientId) Then
+                    Hint("当前改版复用原版 PCL 缓存，披风列表来自已保存的账号资料；如需在线刷新请先在原版 PCL 中刷新。", HintType.Green)
+                Else
+                    Hint("已刷新披风列表！", HintType.Green)
+                End If
             Catch ex As Exception
                 Logger.Error(ex, "刷新披风列表失败", LogBehavior.Toast)
             End Try

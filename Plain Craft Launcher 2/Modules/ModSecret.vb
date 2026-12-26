@@ -1,5 +1,7 @@
 '由于包含加解密等安全信息，本文件中的部分代码已被删除
 
+Imports Microsoft.Win32
+
 Friend Module ModSecret
 
     '标注 PCL 的不同分支，仅用于替换标记
@@ -213,6 +215,11 @@ Friend Module ModSecret
                 Seed = ""
             End Try
             If Seed.Length < 3 Then
+                '共享原版注册表中已有数据但识别码读不到时，绝不生成新种子覆盖原版识别码（否则原版加密数据无法解密）。
+                If HasExistingSharedRegistry() Then
+                    Logger.Error("检测到原版 PCL 的共享注册表数据，但无法读取设备识别码；为避免破坏原版账号与设置，本次不会生成新的识别码。请先运行原版 PCL 2.99.2.0 完成初始化。", LogBehavior.Toast)
+                    Return "0000-0000-0000-0000"
+                End If
                 Seed = ModBase.GetTimeMs().ToString() & My.Computer.Info.AvailablePhysicalMemory.ToString()
                 Settings.Set("Identify", Seed)
             End If
@@ -222,6 +229,17 @@ Friend Module ModSecret
         Catch ex As Exception
             Logger.Error(ex, "获取设备识别码失败，将无法复用原版 PCL 的加密登录缓存", LogBehavior.Alert)
             Return "0000-0000-0000-0000"
+        End Try
+    End Function
+    ''' <summary>共享的原版 PCL 注册表是否已经存在任何数据。</summary>
+    Private Function HasExistingSharedRegistry() As Boolean
+        Try
+            Using SharedKey = Registry.CurrentUser.OpenSubKey("Software\PCL")
+                Return SharedKey IsNot Nothing AndAlso SharedKey.ValueCount > 0
+            End Using
+        Catch
+            '无法确认时按“已存在”处理，避免在读取异常时覆盖原版识别码。
+            Return True
         End Try
     End Function
 

@@ -432,7 +432,9 @@ NextInner:
     Public Function McLoginAble() As String
         Select Case Settings.Get(Of McLoginType)("LoginType")
             Case McLoginType.Ms
+                If IsMsCacheQuickLoginUsable() Then Return ""
                 If Settings.Get(Of String)("CacheMsV2OAuthRefresh") = "" Then
+                    If FrmLoginMs Is Nothing Then Return "请在登录账号后再启动游戏！"
                     Return FrmLoginMs.IsVaild()
                 Else
                     Return ""
@@ -473,6 +475,7 @@ NextInner:
     Public Function McLoginAble(LoginData As McLoginData) As String
         Select Case LoginData.Type
             Case McLoginType.Ms
+                If IsMsCacheQuickLoginUsable() Then Return ""
                 Return PageLoginMs.IsVaild(LoginData)
             Case McLoginType.Legacy
                 Return PageLoginLegacy.IsVaild(LoginData)
@@ -565,6 +568,7 @@ NextInner:
         '只有未要求强制重新登录且缓存完整时才复用；强制刷新（如皮肤 401 重试）必须重新认证，避免无 Client ID 时反复复用旧令牌死循环。
         If Not Data.IsForceRestarting AndAlso
            Settings.Get(Of String)("CacheMsV2Access") <> "" AndAlso
+           Settings.Get(Of String)("CacheMsV2Name") <> "" AndAlso
            ExpiresAt > 0 AndAlso ExpiresAt > ToUnixTimestampUtc(Date.UtcNow) AndAlso 'AccessToken 尚未过期
            Input.UserName = Settings.Get(Of String)("CacheMsV2Name") Then
             Data.Output = New McLoginResult With {
