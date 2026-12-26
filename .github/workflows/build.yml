@@ -92,7 +92,7 @@ jobs:
         $pcl = "Plain Craft Launcher 2\obj\Release\Plain Craft Launcher 2.exe"
         $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $pcl))
         Write-Host "ProductVersion=$($vi.ProductVersion); expectedStamp=$stamp"
-        if (-not $vi.ProductVersion.Contains($stamp)) { throw "AssemblyInformationalVersion does not contain $stamp" }
+        if ($vi.ProductVersion -ne $stamp) { throw "AssemblyInformationalVersion is '$($vi.ProductVersion)', expected exactly '$stamp'" }
 
     - name: Build PCL Patcher
       if: matrix.configuration == 'Release'

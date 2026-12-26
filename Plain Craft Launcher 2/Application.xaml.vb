@@ -1,4 +1,5 @@
 Imports System.Reflection
+Imports System.Text.RegularExpressions
 Imports System.Windows.Threading
 
 Public Class Application
@@ -42,12 +43,14 @@ Public Class Application
                     '自动更新
                     Dim UpdateProcessId As Integer
                     Dim UpdateRestart As Boolean
-                    If e.Args.Length < 5 OrElse
+                    Dim UpdateSha256 = If(e.Args.Length >= 6, e.Args(5).Trim(""""), "")
+                    If e.Args.Length < 6 OrElse
                        Not Integer.TryParse(e.Args(1), UpdateProcessId) OrElse
-                       Not Boolean.TryParse(e.Args(4), UpdateRestart) Then
+                       Not Boolean.TryParse(e.Args(4), UpdateRestart) OrElse
+                       Not Regex.IsMatch(UpdateSha256, "^[0-9a-fA-F]{64}$") Then
                         Environment.Exit(CInt(ProcessReturnValues.Fail))
                     End If
-                    UpdateReplace(UpdateProcessId, e.Args(2).Trim(""""), e.Args(3).Trim(""""), UpdateRestart)
+                    UpdateReplace(UpdateProcessId, e.Args(2).Trim(""""), e.Args(3).Trim(""""), UpdateRestart, UpdateSha256)
                     Environment.Exit(ProcessReturnValues.TaskDone)
                 ElseIf e.Args(0) = "--gpu" Then
                     '调整显卡设置

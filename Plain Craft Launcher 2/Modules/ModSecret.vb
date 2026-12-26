@@ -154,8 +154,8 @@ Friend Module ModSecret
     Public Sub UpdateRestart(TriggerRestartAndByEnd As Boolean)
         ModLauncherUpdate.RestartForUpdate(TriggerRestartAndByEnd)
     End Sub
-    Public Sub UpdateReplace(ProcessId As Integer, OldFileName As String, NewFileName As String, TriggerRestart As Boolean)
-        ModLauncherUpdate.ReplaceExecutable(ProcessId, OldFileName, NewFileName, TriggerRestart)
+    Public Sub UpdateReplace(ProcessId As Integer, OldFileName As String, NewFileName As String, TriggerRestart As Boolean, ExpectedSha256 As String)
+        ModLauncherUpdate.ReplaceExecutable(ProcessId, OldFileName, NewFileName, TriggerRestart, ExpectedSha256)
     End Sub
 
     Friend Function DownloadLatestPCL(TargetBuildType As BuildTypes, LoaderToSyncProgress As LoaderBase) As String

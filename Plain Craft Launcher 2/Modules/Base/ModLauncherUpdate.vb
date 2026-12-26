@@ -31,6 +31,7 @@ Friend Module ModLauncherUpdate
     Private _isUpdateDownloading As Integer
     Private _isCheckingUpdate As Integer
     Private _pendingUpdateExe As String = ""
+    Private _pendingUpdateSha256 As String = ""
     Private _restartAfterUpdate As Boolean
 
     ''' <summary>设置中“更新通道”的索引。</summary>
@@ -171,6 +172,8 @@ Friend Module ModLauncherUpdate
                 Dim RequiredForkVersion = If(ReleaseInfo.IsOfficial, 0, ReleaseInfo.ForkVersion)
                 Dim RequiredOfficialVersion = If(ReleaseInfo.IsOfficial, ReleaseInfo.Tag.TrimStart("v"c, "V"c), "")
                 ExtractPclExecutable(ZipPath, NewExePath, RequiredForkVersion, RequiredOfficialVersion)
+                '记录已验证文件的哈希，供 --update 子进程在等待旧实例退出后、真正替换前再次核对，避免暂存文件被替换的竞态。
+                _pendingUpdateSha256 = CryptographyUtils.ComputeFileHash(NewExePath, CryptographyUtils.HashMethod.Sha256)
                 _pendingUpdateExe = NewExePath
                 IsUpdateWaitingRestart = True
                 RunInUi(
@@ -245,9 +248,10 @@ Friend Module ModLauncherUpdate
     End Sub
 
     ''' <summary>由 --update 子进程调用：等旧进程退出后替换可执行文件，并可重新启动。</summary>
-    Public Sub ReplaceExecutable(ProcessId As Integer, OldFileName As String, NewFileName As String, TriggerRestart As Boolean)
+    Public Sub ReplaceExecutable(ProcessId As Integer, OldFileName As String, NewFileName As String, TriggerRestart As Boolean, ExpectedSha256 As String)
         Try
             If ProcessId <= 0 Then Throw New Exception("更新参数中的进程号无效。")
+            If Not Regex.IsMatch(If(ExpectedSha256, ""), "^[0-9a-fA-F]{64}$") Then Throw New Exception("更新参数中的文件校验值无效。")
             Dim CurrentExe = PathUtils.ToShortPath(Process.GetCurrentProcess().MainModule.FileName)
             If Not String.Equals(PathUtils.ToShortPath(OldFileName), CurrentExe, StringComparison.OrdinalIgnoreCase) Then
                 Throw New Exception("更新参数中的旧程序路径不是当前正在运行的 PCL。")
@@ -276,6 +280,10 @@ Friend Module ModLauncherUpdate
             Catch ex As ArgumentException
                 '旧进程已经退出
             End Try
+            Dim ActualSha256 = CryptographyUtils.ComputeFileHash(NewFileName, CryptographyUtils.HashMethod.Sha256)
+            If Not String.Equals(ActualSha256, ExpectedSha256, StringComparison.OrdinalIgnoreCase) Then
+                Throw New Exception("等待旧版退出期间，待替换的更新文件校验值发生了变化，已取消替换。")
+            End If
             Dim OldBackup = OldFileName & ".update-backup"
             Try
                 If File.Exists(OldBackup) Then File.Delete(OldBackup)
@@ -315,7 +323,8 @@ Friend Module ModLauncherUpdate
     ''' <summary>由即将退出的旧实例调用，启动 --update 子进程。</summary>
     Public Sub RestartForUpdate(TriggerRestartAndByEnd As Boolean)
         Try
-            If String.IsNullOrEmpty(_pendingUpdateExe) OrElse Not File.Exists(_pendingUpdateExe) Then
+            If String.IsNullOrEmpty(_pendingUpdateExe) OrElse Not File.Exists(_pendingUpdateExe) OrElse
+               Not Regex.IsMatch(If(_pendingUpdateSha256, ""), "^[0-9a-fA-F]{64}$") Then
                 Logger.Warn("自动更新：未找到已下载的新版本文件，跳过更新")
                 Return
             End If
@@ -323,7 +332,7 @@ Friend Module ModLauncherUpdate
             '参数中的路径也转换为 8.3 短路径，避免旧进程命令行无法稳定处理长中文路径。
             Dim ShortExe = PathUtils.ToShortPath(PathExe)
             Dim ShortPending = PathUtils.ToShortPath(_pendingUpdateExe)
-            Dim Args = $"--update {Process.GetCurrentProcess().Id} ""{ShortExe}"" ""{ShortPending}"" {If(ShouldRestart, "true", "false")}"
+            Dim Args = $"--update {Process.GetCurrentProcess().Id} ""{ShortExe}"" ""{ShortPending}"" {If(ShouldRestart, "true", "false")} {_pendingUpdateSha256}"
             StartProcess(PathExe, Args)
             Logger.Info("已启动更新进程，等待当前实例退出")
         Catch ex As Exception
@@ -515,7 +524,8 @@ Friend Module ModLauncherUpdate
         If RequiredForkVersion > 0 Then
             Dim ExpectedStamp = "EasierX." & RequiredForkVersion
             Dim ProductVersion = If(Info.ProductVersion, "")
-            If Not ProductVersion.Contains(ExpectedStamp) Then
+            If Not ProductVersion.StartsWithF(ExpectedStamp, True) OrElse
+               (ProductVersion.Length > ExpectedStamp.Length AndAlso Char.IsDigit(ProductVersion(ExpectedStamp.Length))) Then
                 Throw New Exception($"下载的改版程序版本标记与发布标签不一致（需要 {ExpectedStamp}，实际 {ProductVersion}）。")
             End If
         End If
@@ -524,11 +534,22 @@ Friend Module ModLauncherUpdate
             Dim ActualVersion As Version = Nothing
             If Not Version.TryParse(RequiredOfficialVersion.Trim(), ExpectedVersion) OrElse
                Not Version.TryParse(If(Info.FileVersion, "").Trim(), ActualVersion) OrElse
-               ExpectedVersion <> ActualVersion Then
+               Not VersionEqualsPadded(ExpectedVersion, ActualVersion) Then
                 Throw New Exception($"下载的原版 PCL 文件版本与发布标签不一致（需要 {RequiredOfficialVersion}，实际 {Info.FileVersion}）。")
             End If
         End If
         Return ProductName
+    End Function
+
+    Private Function VersionEqualsPadded(ExpectedVersion As Version, ActualVersion As Version) As Boolean
+        Dim Pad = Function(Value As Version) As Version
+                      Return New Version(
+                          Math.Max(0, Value.Major),
+                          Math.Max(0, Value.Minor),
+                          Math.Max(0, Value.Build),
+                          Math.Max(0, Value.Revision))
+                  End Function
+        Return Pad(ExpectedVersion) = Pad(ActualVersion)
     End Function
 
     ''' <summary>确保缓存目录中有一份最新原版 PCL 可执行文件，供整合包导出等使用。</summary>
