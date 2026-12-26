@@ -81,6 +81,19 @@ jobs:
     - name: Build
       run: msbuild "Plain Craft Launcher 2\Plain Craft Launcher 2.vbproj" -p:Configuration=${{ matrix.configuration }}
 
+    - name: Verify EasierX revision stamp
+      if: matrix.configuration == 'Release'
+      shell: pwsh
+      run: |
+        $src = Get-Content "Plain Craft Launcher 2\Modules\Base\ModLauncherUpdate.vb" -Raw
+        $m = [regex]::Match($src, 'ForkUpdateVersionStamp As String = "([^"]+)"')
+        if (-not $m.Success) { throw "ForkUpdateVersionStamp not found" }
+        $stamp = $m.Groups[1].Value
+        $pcl = "Plain Craft Launcher 2\obj\Release\Plain Craft Launcher 2.exe"
+        $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $pcl))
+        Write-Host "ProductVersion=$($vi.ProductVersion); expectedStamp=$stamp"
+        if (-not $vi.ProductVersion.Contains($stamp)) { throw "AssemblyInformationalVersion does not contain $stamp" }
+
     - name: Build PCL Patcher
       if: matrix.configuration == 'Release'
       shell: pwsh

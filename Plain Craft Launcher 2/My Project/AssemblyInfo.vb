@@ -53,4 +53,5 @@ Imports System.Runtime.InteropServices
 
 <Assembly: AssemblyVersion("2.99.2.0")>
 <Assembly: AssemblyFileVersion("2.99.2.0")>
+<Assembly: AssemblyInformationalVersion(ModLauncherUpdate.ForkUpdateVersionStamp)>
 <Assembly: NeutralResourcesLanguage("")>

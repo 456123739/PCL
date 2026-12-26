@@ -361,7 +361,7 @@ Public Class Settings
                         Logger.Warn(ex, $"解密设置失败：{Key}")
                         GotValue = Entry.DefaultValue
                         Entry.Set(Entry.DefaultValue, Instance)
-                        Entry.Save(Instance)
+                        '共享原版 PCL 注册表后，读取/解密失败不能自动用默认值覆盖原版数据；等待用户明确修改后再保存。
                     End Try
                 End If
             End If

@@ -328,13 +328,16 @@ Public Class FormMain
         FrmLaunchLeft = New PageLaunchLeft
         FrmLaunchRight = New PageLaunchRight
         '版本号改变
-        Dim LastVersion As Integer = Settings.Get(Of Integer)("SystemLastVersionReg")
-        If LastVersion < VersionCode Then
-            '触发升级
-            UpgradeSub(LastVersion)
-        ElseIf LastVersion > VersionCode Then
-            '触发降级
-            DowngradeSub(LastVersion)
+        '本改版与官方 PCL 共用 Software\PCL，但不读写官方的版本迁移状态，避免回写版本号使官方下次启动重复执行迁移。
+        If VersionBranchMain <> "EasierX" Then
+            Dim LastVersion As Integer = Settings.Get(Of Integer)("SystemLastVersionReg")
+            If LastVersion < VersionCode Then
+                '触发升级
+                UpgradeSub(LastVersion)
+            ElseIf LastVersion > VersionCode Then
+                '触发降级
+                DowngradeSub(LastVersion)
+            End If
         End If
         '版本隔离设置迁移
         If Not Settings.HasSaved("LaunchArgumentIndieV2") Then
@@ -517,6 +520,7 @@ Public Class FormMain
     End Sub
     '升级与降级事件
     Private Sub UpgradeSub(LastVersionCode As Integer)
+        If VersionBranchMain = "EasierX" Then Return
         Logger.Info($"版本号从 {LastVersionCode} 升高到 {VersionCode}")
         Settings.Set("SystemLastVersionReg", VersionCode)
         '检查有记录的最高版本号
@@ -593,6 +597,7 @@ Public Class FormMain
         ShowUpdateLog(HighestVersionCode)
     End Sub
     Private Sub DowngradeSub(LastVersionCode As Integer)
+        If VersionBranchMain = "EasierX" Then Return
         Logger.Info($"版本号从 {LastVersionCode} 降低到 {VersionCode}")
         Settings.Set("SystemLastVersionReg", VersionCode)
     End Sub

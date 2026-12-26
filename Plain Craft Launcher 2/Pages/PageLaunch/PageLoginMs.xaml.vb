@@ -18,8 +18,7 @@ Public Class PageLoginMs
                 ComboAccounts.Items.Add(Item)
             Next
         Catch ex As Exception
-            Logger.Error(ex, $"微软登录信息出错，登录信息已被重置", LogBehavior.Toast)
-            Settings.Set("LoginMsJson", "{}")
+            Logger.Error(ex, "微软登录信息读取失败，已保留原数据", LogBehavior.Toast)
         End Try
         '如果不保留输入，刷新列表后自动选择第一项
         ComboAccounts.SelectedIndex = If(KeepInput, Math.Max(0, IndexBefore), 0)

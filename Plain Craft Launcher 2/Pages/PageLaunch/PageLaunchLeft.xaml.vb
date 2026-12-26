@@ -84,7 +84,14 @@ Public Class PageLaunchLeft
                 RefreshButtonsUI()
                 RefreshPage(False, False) '有可能选择的版本变化了，需要重新刷新
                 FrmLaunchRight.RefreshReplaceArguments()
-                If McLoginAble() = "" Then McLoginLoader.Start() '自动登录
+                If McLoginAble() = "" Then '自动登录
+                    If Settings.Get(Of McLoginType)("LoginType") = McLoginType.Ms AndAlso
+                       String.IsNullOrEmpty(OAuthClientId) AndAlso Not IsMsCacheQuickLoginUsable() Then
+                        Hint("原版 PCL 的正版登录缓存已过期或缺失。本改版不内置微软 Client ID，请先在原版 PCL 中登录/刷新后再使用快捷登录。", HintType.Red)
+                    Else
+                        McLoginLoader.Start()
+                    End If
+                End If
                 '用于自动化测试生成的程序是否可以正常运行
                 If Environment.CommandLine.Contains("--test") Then
                     RunInThread(

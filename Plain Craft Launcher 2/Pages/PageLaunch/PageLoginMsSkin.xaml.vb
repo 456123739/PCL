@@ -13,6 +13,8 @@ Public Class PageLoginMsSkin
     ''' </summary>
     Public Sub Reload(KeepInput As Boolean)
         TextName.Text = Settings.Get(Of String)("CacheMsV2Name")
+        Dim CacheExpired As Boolean = Settings.Get(Of Long)("CacheMsV2Expires") <= ToUnixTimestampUtc(Date.UtcNow)
+        LabExpiredHint.Visibility = If(String.IsNullOrEmpty(OAuthClientId) AndAlso CacheExpired, Visibility.Visible, Visibility.Collapsed)
         '皮肤在 Loaded 加载
     End Sub
     ''' <summary>
@@ -44,6 +46,8 @@ Public Class PageLoginMsSkin
 
     '退出登录
     Private Sub BtnExit_Click() Handles BtnExit.Click
+        If MyMsgBox("当前改版与原版 PCL 共用账号存储。退出登录会同时清除原版 PCL 的当前正版登录缓存（账号列表仍保留）。是否继续？",
+                    "退出登录", "退出登录", "取消", IsWarn:=True) = 2 Then Return
         Settings.Set("CacheMsV2OAuthRefresh", "")
         Settings.Set("CacheMsV2Access", "")
         Settings.Set("CacheMsV2ProfileJson", "")

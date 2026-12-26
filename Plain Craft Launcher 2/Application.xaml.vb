@@ -40,7 +40,14 @@ Public Class Application
             If e.Args.Length > 0 Then
                 If e.Args(0) = "--update" Then
                     '自动更新
-                    UpdateReplace(e.Args(1), e.Args(2).Trim(""""), e.Args(3).Trim(""""), e.Args(4))
+                    Dim UpdateProcessId As Integer
+                    Dim UpdateRestart As Boolean
+                    If e.Args.Length < 5 OrElse
+                       Not Integer.TryParse(e.Args(1), UpdateProcessId) OrElse
+                       Not Boolean.TryParse(e.Args(4), UpdateRestart) Then
+                        Environment.Exit(CInt(ProcessReturnValues.Fail))
+                    End If
+                    UpdateReplace(UpdateProcessId, e.Args(2).Trim(""""), e.Args(3).Trim(""""), UpdateRestart)
                     Environment.Exit(ProcessReturnValues.TaskDone)
                 ElseIf e.Args(0) = "--gpu" Then
                     '调整显卡设置

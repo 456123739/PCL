@@ -9,15 +9,16 @@
 
 - 注册表路径与官方 PCL 共用 `HKCU\Software\PCL`，不再使用由开源版自带的 `PCLDebug` 命名空间。
 - 设备识别码改为与官方一致的算法：以 `HKLM\SYSTEM\HardwareConfig\LastConfig` 与 PCL 的 `Identify` 种子计算，从而使 `"PCL" & Identify` 的 DES 密钥与原版一致，可直接解密官方 PCL 保存的账号列表与缓存。
-- 官方 PCL 的账号、游戏设置与缓存会直接出现在本改版的账号下拉框中。当前 Minecraft AccessToken 未过期时，从登录页选择该账号点击“登录”，或主页自动登录，都可以直接复用缓存，不需要重新走微软登录。
+- 官方 PCL 的账号、游戏设置与缓存会直接出现在本改版的账号下拉框中。当前 Minecraft AccessToken 未过期时，主页自动登录与启动游戏会直接复用缓存，不需要重新走微软登录；已缓存账号页会在令牌过期时显示提示。
 
 ### 为什么不内置微软登录 Client ID
 
 - 微软 OAuth 登录需要一个已注册 Microsoft 应用的 **Client ID**。官方 PCL 发布包内置的是官方自己的应用标识，不能拿来放进第三方开源分支。
-- 本改版不内置任何 Client ID，`.github/workflows/build.yml` 也不再从 Secret 注入它。只保留运行时环境变量 `PCL_MS_CLIENT_ID` 供局部调试。
+- 本改版不内置、不读取也不接受 CI Secret 注入任何微软 Client ID；`.github/workflows/build.yml` 已移除对应替换行。
 - 因此：
   - 缓存的 AccessToken 有效时，可以直接快捷登录并启动游戏。
-  - AccessToken 过期后无法在改版内刷新或添加新微软账号；需要在**原版 PCL** 中登录并启动一次以刷新缓存，再回到改版使用。改版会给出明确提示，不会用空 Client ID 去请求微软。
+  - AccessToken 过期后无法在改版内刷新、强制重登或添加新微软账号；需要在**原版 PCL** 中登录并启动一次以刷新缓存，再回到改版使用。改版会给出明确提示，不会用空 Client ID 去请求微软，也不会在 401 后反复复用旧令牌。
+- 改版不读写官方 PCL 的 `SystemLastVersionReg`/`SystemHighest*VersionReg` 版本迁移状态，也不执行官方版本升级/降级迁移，避免切换运行后改写官方版本记录。
 - 旧版 2.14 改版遗留的 `HKCU\Software\PCLDebug` 数据不会删除，也不会被导入到原版注册表；改版现在只读写原版注册表。
 
 ## 更新通道
@@ -26,23 +27,25 @@
 
 ### Easier × PCL 改版（默认）
 
-- “检查更新”读取 `456123739/PCL` 的 GitHub Releases，筛选标签以 `easier-x-pcl-` 开头的最新发布。
-- 当前源码中的 `ModLauncherUpdate.ForkUpdateVersion` 为改版序号；某次发布使用标签 `easier-x-pcl-<序号>`，并附上只包含 `Plain Craft Launcher 2.exe` 的 `PCL-Easier.zip`。
+- “检查更新”读取 `456123739/PCL` 的 GitHub Releases，排除草稿与预发布，在标签以 `easier-x-pcl-` 开头的发布中取序号最大者。
+- 当前源码中的 `ModLauncherUpdate.ForkUpdateVersionStamp`（如 `EasierX.1`）同时写入程序集信息 `AssemblyInformationalVersion`；发布标签必须为 `easier-x-pcl-<序号>`，并附上只包含 `Plain Craft Launcher 2.exe` 的 `PCL-Easier.zip`。下载后要求解压出的 exe 带有对应 `EasierX.<序号>` 标记。
+- GitHub API 返回资产大小时校验 zip 大小；若返回 `sha256` 摘要则校验 zip SHA256。API 不可用时会回退到发布页重定向，仍校验下载产物。
 - 标签序号大于当前序号时提示下载；下载后显示“立即重启/稍后”。选择“稍后”时，在退出 PCL 时由 `--update` 子进程替换当前可执行文件。
-- 公开更新只使用 GitHub HTTPS 地址，不经过第三方镜像代理，避免中间人篡改可执行文件。
-- 发布新改版的步骤：递增 `ModLauncherUpdate.ForkUpdateVersion`，完成构建与自测，创建对应标签与 Release 并上传 `PCL-Easier.zip`，资产名必须保持不变。
+- 更新暂存放在 PCL 可执行文件同目录的 `.pcl-update-<32位十六进制>.exe/.zip`，不以普通用户可写的 `%TEMP%` 承载等待管理员替换的文件；启动时清理遗留更新文件。
+- 公开更新只使用 GitHub HTTPS 地址，不经过第三方镜像代理；解压只接受名称精确为 `Plain Craft Launcher 2.exe`（或其它非 `PCLPatcher` 的 `.exe`）的条目，并限制更新包与解压后大小。
+- 发布新改版的步骤：同时递增 `ForkUpdateVersionStamp` 的序号（写入程序集），完成构建与自测，创建对应标签 `easier-x-pcl-<序号>` 与 Release，上传名为 `PCL-Easier.zip` 的资产。
 
 ### 原版 PCL 官方正式版
 
-- “检查更新”读取 `Meloong-Git/PCL` 的最新正式版标签，并下载上游仓库根目录的官方 `最新正式版.zip`。
+- “检查更新”读取 `Meloong-Git/PCL` 的最新正式版标签，并按该标签下载上游仓库根目录的官方 `最新正式版.zip`（固定 tag，不读会随 main 移动的地址）；解压后要求 exe 的 `FileVersion` 等于 tag，否则拒绝替换。
 - 确认后会下载官方二进制并覆盖当前改版程序。切换后日志页、增量更新与更新通道属于被替换掉的改版程序，不再可用；要回到改版需要重新运行 `PCLPatcher` 或下载改版包。
-- 为避免静默丢失改版，原版通道不会在启动时自动切换，只能通过“检查更新”手动确认。
+- 为避免静默丢失改版，原版通道不会在启动时自动切换，只能通过“检查更新”手动确认。确认下载原版后会把 `SystemUpdateChannel` 恢复为 0，以便之后重新改装回改版时默认从改版通道检查。
 - 更新替换完成后保留旧文件 `Plain Craft Launcher 2.exe.update-backup`，需要手动回退时可将其改名覆盖回来。
 
 ### 更新触发与安全
 
-- 启动时自动检查只针对“Easier × PCL 改版”通道，并遵循原设置“启动器更新”（自动下载/仅提示/仅重大漏洞/关闭）。原版通道始终手动切换。
-- 更新前先检测当前 PCL 所在目录是否可写；替换时等待旧进程退出，移开旧文件、复制新文件，复制失败会尝试恢复旧文件。
+- 启动时自动检查只针对“Easier × PCL 改版”通道；原设置“自动下载/仅提示”分别自动下载或弹窗确认，“仅重大漏洞/关闭”不自动检查改版（可手动检查）。原版通道始终手动切换。
+- 更新前先检测当前 PCL 所在目录是否可写；`--update` 子进程校验旧路径必须是当前运行的 PCL、新文件位于同目录且文件名符合 `.pcl-update-<32位十六进制>.exe`，等待旧进程退出后先备份旧文件，再原子移入新文件，失败会尝试恢复旧文件。
 - 解压时只选取名称精确为 `Plain Craft Launcher 2.exe` 的条目（缺失时选其他非 `PCLPatcher` 的 exe），并检查其产品名以 `Plain Craft Launcher` 开头。
 - 更新不会修改 `HKCU\Software\PCL`、实例、Mod、存档或 PCL 配置。
 

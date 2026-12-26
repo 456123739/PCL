@@ -455,6 +455,18 @@ NextInner:
                 Return "未知的登录方式"
         End Select
     End Function
+    ''' <summary>当前缓存的微软正版令牌是否能在无 Client ID 的改版中直接完成快捷登录。</summary>
+    Public Function IsMsCacheQuickLoginUsable() As Boolean
+        Try
+            If String.IsNullOrEmpty(Settings.Get(Of String)("CacheMsV2Access")) OrElse
+               String.IsNullOrEmpty(Settings.Get(Of String)("CacheMsV2Name")) Then
+                Return False
+            End If
+            Return Settings.Get(Of Long)("CacheMsV2Expires") > ToUnixTimestampUtc(Date.UtcNow)
+        Catch
+            Return False
+        End Try
+    End Function
     ''' <summary>
     ''' 登录输入是否可以进行登录。若不可以则会返回错误原因。
     ''' </summary>
@@ -485,7 +497,8 @@ NextInner:
                 Case McLoginType.Legacy
                     LoginData = PageLoginLegacy.GetLoginData()
                 Case McLoginType.Ms
-                    If Settings.Get(Of String)("CacheMsV2OAuthRefresh") = "" Then
+                    '与 PageLaunchLeft.RefreshPage 使用同一判定，避免当前页面与登录输入来自不同账号来源。
+                    If Settings.Get(Of String)("CacheMsV2Access") = "" Then
                         LoginData = PageLoginMs.GetLoginData()
                     Else
                         LoginData = PageLoginMsSkin.GetLoginData()
@@ -549,8 +562,9 @@ NextInner:
         Data.Progress = 0.05
         '检查是否已经登录完成
         Dim ExpiresAt = Settings.Get(Of Long)("CacheMsV2Expires")
-        '未内置 Client ID 时无法刷新令牌；即使从登录页要求重启登录，也可直接复用尚未过期的缓存完成快捷登录。
-        If (Not Data.IsForceRestarting OrElse String.IsNullOrEmpty(OAuthClientId)) AndAlso
+        '只有未要求强制重新登录且缓存完整时才复用；强制刷新（如皮肤 401 重试）必须重新认证，避免无 Client ID 时反复复用旧令牌死循环。
+        If Not Data.IsForceRestarting AndAlso
+           Settings.Get(Of String)("CacheMsV2Access") <> "" AndAlso
            ExpiresAt > 0 AndAlso ExpiresAt > ToUnixTimestampUtc(Date.UtcNow) AndAlso 'AccessToken 尚未过期
            Input.UserName = Settings.Get(Of String)("CacheMsV2Name") Then
             Data.Output = New McLoginResult With {
@@ -564,7 +578,7 @@ NextInner:
             GoTo SkipLogin
         End If
         '本改版不内置微软 OAuth Client ID，只能复用原版 PCL 保存且尚未过期的令牌。
-        '令牌过期后刷新必须由签发它的原版 PCL 完成（或由用户自行提供 PCL_MS_CLIENT_ID）。
+        '令牌过期后刷新必须由签发它的原版 PCL 完成。
         If String.IsNullOrEmpty(OAuthClientId) Then
             Throw New Exception("$当前改版不内置微软登录 Client ID，无法发起新登录或刷新已过期的账号令牌。" & vbCrLf &
                                 "请先在原版 PCL 中登录并启动一次该账号，然后回到本改版使用快捷登录；缓存令牌有效期间可直接一键启动。")

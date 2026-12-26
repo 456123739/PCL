@@ -6,8 +6,8 @@ Friend Module ModSecret
     Public Const VersionBranchMain As String = "EasierX"
     '与原版 PCL 共用注册表和账号存储，便于直接复用已登录的账号缓存
     Public Const RegFolder As String = "PCL"
-    '用于微软登录的 ClientId
-    Public OAuthClientId As String = If(Environment.GetEnvironmentVariable("PCL_MS_CLIENT_ID"), "")
+    '本改版不内置也不读取微软登录 Client ID；正版登录只复用原版 PCL 已保存的未过期缓存
+    Public Const OAuthClientId As String = ""
     'CurseForge API Key
     Public CurseForgeAPIKey As String = If(Environment.GetEnvironmentVariable("PCL_CURSEFORGE_API_KEY"), "")
     '用于匿名数据收集的腾讯云日志服务上报 URL，形如 https://{region}.cls.tencentcs.com/track?topic_id={topic_id}
@@ -220,7 +220,7 @@ Friend Module ModSecret
             Dim Hash As String = (LastConfig & Seed).GetStableHashCode().ToString("X").EnsureLength("7"c, 16)
             Return Hash.Substring(4, 4) & "-" & Hash.Substring(12, 4) & "-" & Hash.Substring(0, 4) & "-" & Hash.Substring(8, 4)
         Catch ex As Exception
-            Logger.Warn(ex, "获取设备识别码失败")
+            Logger.Error(ex, "获取设备识别码失败，将无法复用原版 PCL 的加密登录缓存", LogBehavior.Alert)
             Return "0000-0000-0000-0000"
         End Try
     End Function

@@ -2,6 +2,7 @@ Imports System.IO
 Imports System.IO.Compression
 Imports System.Net.Http
 Imports System.Reflection
+Imports System.Text.RegularExpressions
 Imports System.Threading
 Imports Newtonsoft.Json.Linq
 
@@ -12,14 +13,20 @@ Imports Newtonsoft.Json.Linq
 ''' </summary>
 Friend Module ModLauncherUpdate
 
-    ''' <summary>改版自身的更新序号；每次发布改版时递增，并让 Release 标签为 easier-x-pcl-&lt;序号&gt;。</summary>
-    Friend Const ForkUpdateVersion As Integer = 1
+    ''' <summary>
+    ''' 改版版本标记；每次发布改版时把末尾序号递增，并同步发布标签 easier-x-pcl-&lt;序号&gt;。
+    ''' 发布时会写入程序集信息，下载后据此确认标签与二进制一致。
+    ''' </summary>
+    Friend Const ForkUpdateVersionStamp As String = "EasierX.1"
+    Friend ReadOnly ForkUpdateVersion As Integer = ParseForkVersionStamp(ForkUpdateVersionStamp)
     Friend Const ForkRepository As String = "456123739/PCL"
     Friend Const ForkReleaseTagPrefix As String = "easier-x-pcl-"
     Friend Const ForkReleaseAsset As String = "PCL-Easier.zip"
     Friend Const OfficialRepository As String = "Meloong-Git/PCL"
     Private Const ApiRoot As String = "https://api.github.com/repos/"
     Private Const UserAgent As String = "PCL2/" & VersionBaseName
+    Private Const MaxUpdatePackageSize As Long = 256L * 1024 * 1024
+    Private Const MaxUpdateExecutableSize As Long = 200L * 1024 * 1024
 
     Private _isUpdateDownloading As Integer
     Private _isCheckingUpdate As Integer
@@ -106,6 +113,10 @@ Friend Module ModLauncherUpdate
 
     Private Sub CheckOfficialChannel()
         Dim Tag = GetLatestOfficialTag()
+        Dim OfficialVersion As Version = Nothing
+        If Not Version.TryParse(Tag.TrimStart("v"c, "V"c), OfficialVersion) Then
+            Throw New Exception("无法识别原版 PCL 版本号：" & Tag)
+        End If
         Dim Prompt As Action =
             Sub()
                 If MyMsgBox($"原版 PCL 最新正式版：{Tag}{vbCrLf}当前运行：Easier × PCL 改版（基于 PCL {VersionBaseName}）{vbCrLf}{vbCrLf}" &
@@ -113,7 +124,8 @@ Friend Module ModLauncherUpdate
                             "切换到原版 PCL", "下载并切换", "取消", IsWarn:=True) = 1 Then
                     Dim ReleaseInfo As New PclUpdateReleaseInfo With {
                         .Tag = Tag,
-                        .DownloadUrls = GetOfficialZipUrls()
+                        .DownloadUrls = GetOfficialZipUrls(Tag),
+                        .IsOfficial = True
                     }
                     StartUpdateDownload(ReleaseInfo, "原版 PCL")
                 End If
@@ -144,11 +156,31 @@ Friend Module ModLauncherUpdate
                 If File.Exists(ZipPath) Then File.Delete(ZipPath)
                 If File.Exists(NewExePath) Then File.Delete(NewExePath)
                 NetDownloadByLoader(ReleaseInfo.DownloadUrls, ZipPath)
-                ExtractPclExecutable(ZipPath, NewExePath)
+                If (New FileInfo(ZipPath)).Length > MaxUpdatePackageSize Then
+                    Throw New Exception("下载的更新包过大，已拒绝解压。")
+                End If
+                If ReleaseInfo.ExpectedSize > 0 AndAlso (New FileInfo(ZipPath)).Length <> ReleaseInfo.ExpectedSize Then
+                    Throw New Exception("下载的更新包大小与发布信息不一致。")
+                End If
+                If Not String.IsNullOrEmpty(ReleaseInfo.ExpectedSha256) Then
+                    Dim ActualHash = CryptographyUtils.ComputeFileHash(ZipPath, CryptographyUtils.HashMethod.Sha256)
+                    If Not String.Equals(ActualHash, ReleaseInfo.ExpectedSha256, StringComparison.OrdinalIgnoreCase) Then
+                        Throw New Exception("下载的更新包 SHA256 与发布信息不一致。")
+                    End If
+                End If
+                Dim RequiredForkVersion = If(ReleaseInfo.IsOfficial, 0, ReleaseInfo.ForkVersion)
+                Dim RequiredOfficialVersion = If(ReleaseInfo.IsOfficial, ReleaseInfo.Tag.TrimStart("v"c, "V"c), "")
+                ExtractPclExecutable(ZipPath, NewExePath, RequiredForkVersion, RequiredOfficialVersion)
                 _pendingUpdateExe = NewExePath
                 IsUpdateWaitingRestart = True
                 RunInUi(
                 Sub()
+                    If ReleaseInfo.IsOfficial Then
+                        Try
+                            Settings.Set("SystemUpdateChannel", 0)
+                        Catch
+                        End Try
+                    End If
                     If MyMsgBox($"{ChannelName} 更新 {ReleaseInfo.Tag} 已下载完成。{vbCrLf}是否立即重启以完成更新？",
                                 "更新", "立即重启", "稍后") = 1 Then
                         If HasDownloadingTask() AndAlso
@@ -215,19 +247,35 @@ Friend Module ModLauncherUpdate
     ''' <summary>由 --update 子进程调用：等旧进程退出后替换可执行文件，并可重新启动。</summary>
     Public Sub ReplaceExecutable(ProcessId As Integer, OldFileName As String, NewFileName As String, TriggerRestart As Boolean)
         Try
-            If ProcessId > 0 Then
-                Try
-                    Using OldProcess As Process = Process.GetProcessById(ProcessId)
-                        If Not OldProcess.WaitForExit(60000) Then
-                            Throw New Exception($"等待旧版启动器退出超时（PID {ProcessId}）。")
-                        End If
-                    End Using
-                Catch ex As ArgumentException
-                    '旧进程已经退出
-                End Try
+            If ProcessId <= 0 Then Throw New Exception("更新参数中的进程号无效。")
+            Dim CurrentExe = PathUtils.ToShortPath(Process.GetCurrentProcess().MainModule.FileName)
+            If Not String.Equals(PathUtils.ToShortPath(OldFileName), CurrentExe, StringComparison.OrdinalIgnoreCase) Then
+                Throw New Exception("更新参数中的旧程序路径不是当前正在运行的 PCL。")
             End If
-            If Not File.Exists(NewFileName) Then Throw New Exception("找不到已下载的新版 PCL：" & NewFileName)
             If Not File.Exists(OldFileName) Then Throw New Exception("找不到要替换的旧版 PCL：" & OldFileName)
+            If Not File.Exists(NewFileName) Then Throw New Exception("找不到已下载的新版 PCL：" & NewFileName)
+            Dim OldFolder = PathUtils.ForCompare(PathUtils.ToShortPath(IO.Path.GetDirectoryName(OldFileName)))
+            Dim NewFolder = PathUtils.ForCompare(PathUtils.ToShortPath(IO.Path.GetDirectoryName(NewFileName)))
+            If Not String.Equals(OldFolder, NewFolder, StringComparison.OrdinalIgnoreCase) Then
+                Throw New Exception("更新文件必须与 PCL 位于同一目录。")
+            End If
+            Dim NewName = IO.Path.GetFileName(NewFileName)
+            If Not Regex.IsMatch(NewName, "^\.pcl-update-[0-9a-fA-F]{32}\.exe$") Then
+                Throw New Exception("更新文件名称不符合约定。")
+            End If
+            Dim NewInfo As FileVersionInfo = FileVersionInfo.GetVersionInfo(NewFileName)
+            If Not (If(NewInfo.ProductName, "")).StartsWithF("Plain Craft Launcher", True) Then
+                Throw New Exception("待替换的新文件不是 PCL。")
+            End If
+            Try
+                Using OldProcess As Process = Process.GetProcessById(ProcessId)
+                    If Not OldProcess.WaitForExit(60000) Then
+                        Throw New Exception($"等待旧版启动器退出超时（PID {ProcessId}）。")
+                    End If
+                End Using
+            Catch ex As ArgumentException
+                '旧进程已经退出
+            End Try
             Dim OldBackup = OldFileName & ".update-backup"
             Try
                 If File.Exists(OldBackup) Then File.Delete(OldBackup)
@@ -247,9 +295,9 @@ Friend Module ModLauncherUpdate
                     If File.Exists(OldFileName) Then File.Delete(OldFileName)
                     File.Move(OldBackup, OldFileName)
                 Catch restoreEx As Exception
-                    Throw New Exception($"复制新版本失败：{ex.Message}；恢复旧版本也失败：{restoreEx.Message}", ex)
+                    Throw New Exception($"替换新版本失败：{ex.Message}；恢复旧版本也失败：{restoreEx.Message}", ex)
                 End Try
-                Throw New Exception("复制新版本失败，已恢复旧版本：" & ex.Message, ex)
+                Throw New Exception("替换新版本失败，已恢复旧版本：" & ex.Message, ex)
             End Try
             If TriggerRestart Then
                 '--update 子进程没有初始化主窗口与日志，直接使用 Process.Start 启动新版本。
@@ -272,7 +320,10 @@ Friend Module ModLauncherUpdate
                 Return
             End If
             Dim ShouldRestart = TriggerRestartAndByEnd OrElse _restartAfterUpdate
-            Dim Args = $"--update {Process.GetCurrentProcess().Id} ""{PathExe}"" ""{_pendingUpdateExe}"" {If(ShouldRestart, "true", "false")}"
+            '参数中的路径也转换为 8.3 短路径，避免旧进程命令行无法稳定处理长中文路径。
+            Dim ShortExe = PathUtils.ToShortPath(PathExe)
+            Dim ShortPending = PathUtils.ToShortPath(_pendingUpdateExe)
+            Dim Args = $"--update {Process.GetCurrentProcess().Id} ""{ShortExe}"" ""{ShortPending}"" {If(ShouldRestart, "true", "false")}"
             StartProcess(PathExe, Args)
             Logger.Info("已启动更新进程，等待当前实例退出")
         Catch ex As Exception
@@ -281,41 +332,62 @@ Friend Module ModLauncherUpdate
     End Sub
 
     Private Function GetLatestForkRelease() As PclUpdateReleaseInfo
+        Dim AllReleases As New List(Of PclUpdateReleaseInfo)
+        Dim ApiOk As Boolean = False
         Try
-            Dim ApiUrl = $"{ApiRoot}{ForkRepository}/releases?per_page=30"
-            Dim Releases = CType(GetGitHubJson(ApiUrl), JArray)
-            For Each Token As JToken In Releases
-                Dim Item = TryCast(Token, JObject)
-                If Item Is Nothing Then Continue For
-                Dim Tag = If(TryCast(Item("tag_name"), JValue)?.ToString(), "")
-                Dim ForkVersion As Integer
-                If Not TryParseForkTag(Tag, ForkVersion) Then Continue For
-                Dim Urls As New List(Of String)
-                Dim Assets = TryCast(Item("assets"), JArray)
-                If Assets IsNot Nothing Then
-                    For Each AssetToken As JToken In Assets
-                        Dim Asset = TryCast(AssetToken, JObject)
-                        If Asset Is Nothing Then Continue For
-                        Dim Name = If(TryCast(Asset("name"), JValue)?.ToString(), "")
-                        Dim Url = If(TryCast(Asset("browser_download_url"), JValue)?.ToString(), "")
-                        If String.Equals(Name, ForkReleaseAsset, StringComparison.OrdinalIgnoreCase) AndAlso Url <> "" Then
-                            Urls.Add(Url)
-                            Exit For
-                        End If
-                    Next
-                End If
-                Dim FallbackUrl = $"https://github.com/{ForkRepository}/releases/download/{Uri.EscapeDataString(Tag)}/{ForkReleaseAsset}"
-                If Not Urls.Contains(FallbackUrl) Then Urls.Add(FallbackUrl)
-                Return New PclUpdateReleaseInfo With {
-                    .Tag = Tag,
-                    .ForkVersion = ForkVersion,
-                    .DownloadUrls = Urls
-                }
+            For PageNumber = 1 To 5
+                Dim ApiUrl = $"{ApiRoot}{ForkRepository}/releases?per_page=100&page={PageNumber}"
+                Dim Releases = CType(GetGitHubJson(ApiUrl), JArray)
+                If Releases.Count = 0 Then Exit For
+                For Each Token As JToken In Releases
+                    Dim Item = TryCast(Token, JObject)
+                    If Item Is Nothing Then Continue For
+                    Dim IsDraft As Boolean = False
+                    Dim IsPrerelease As Boolean = False
+                    Boolean.TryParse(If(TryCast(Item("draft"), JValue)?.ToString(), ""), IsDraft)
+                    Boolean.TryParse(If(TryCast(Item("prerelease"), JValue)?.ToString(), ""), IsPrerelease)
+                    If IsDraft OrElse IsPrerelease Then Continue For
+                    Dim Tag = If(TryCast(Item("tag_name"), JValue)?.ToString(), "")
+                    Dim ForkVersion As Integer
+                    If Not TryParseForkTag(Tag, ForkVersion) Then Continue For
+                    Dim Info As New PclUpdateReleaseInfo With {
+                        .Tag = Tag,
+                        .ForkVersion = ForkVersion
+                    }
+                    Dim Assets = TryCast(Item("assets"), JArray)
+                    If Assets IsNot Nothing Then
+                        For Each AssetToken As JToken In Assets
+                            Dim Asset = TryCast(AssetToken, JObject)
+                            If Asset Is Nothing Then Continue For
+                            Dim Name = If(TryCast(Asset("name"), JValue)?.ToString(), "")
+                            Dim Url = If(TryCast(Asset("browser_download_url"), JValue)?.ToString(), "")
+                            If String.Equals(Name, ForkReleaseAsset, StringComparison.OrdinalIgnoreCase) AndAlso Url <> "" Then
+                                Info.HasAsset = True
+                                Info.DownloadUrls.Add(Url)
+                                Dim Size As Long = 0
+                                If Long.TryParse(If(TryCast(Asset("size"), JValue)?.ToString(), ""), Size) AndAlso Size > 0 Then Info.ExpectedSize = Size
+                                Dim Digest = If(TryCast(Asset("digest"), JValue)?.ToString(), "")
+                                If Digest.StartsWithF("sha256:", True) Then Info.ExpectedSha256 = Digest.Substring(7)
+                                Exit For
+                            End If
+                        Next
+                    End If
+                    AllReleases.Add(Info)
+                Next
+                If Releases.Count < 100 Then Exit For
             Next
-            Throw New Exception("本仓库尚未发布任何改版更新。")
+            ApiOk = True
         Catch ex As Exception
             Logger.Warn(ex, "通过 GitHub API 获取改版发布失败，尝试读取发布页")
         End Try
+        If ApiOk Then
+            If AllReleases.Count = 0 Then Throw New Exception("本仓库尚未发布任何正式改版更新。")
+            Dim Latest = AllReleases.OrderByDescending(Function(Item) Item.ForkVersion).First()
+            If Latest.ForkVersion > ForkUpdateVersion AndAlso Not Latest.HasAsset Then
+                Throw New Exception($"最新改版发布 {Latest.Tag} 尚未上传 {ForkReleaseAsset}。")
+            End If
+            Return Latest
+        End If
 
         Dim LatestTag = GetLatestTagByRedirect($"https://github.com/{ForkRepository}/releases/latest")
         Dim Version As Integer
@@ -323,6 +395,7 @@ Friend Module ModLauncherUpdate
         Return New PclUpdateReleaseInfo With {
             .Tag = LatestTag,
             .ForkVersion = Version,
+            .HasAsset = True,
             .DownloadUrls = New List(Of String) From {
                 $"https://github.com/{ForkRepository}/releases/download/{Uri.EscapeDataString(LatestTag)}/{ForkReleaseAsset}"
             }
@@ -382,15 +455,24 @@ Friend Module ModLauncherUpdate
         Return Integer.TryParse(Tag.Substring(ForkReleaseTagPrefix.Length), Version) AndAlso Version > 0
     End Function
 
-    Private Function GetOfficialZipUrls() As List(Of String)
+    Private Function ParseForkVersionStamp(Stamp As String) As Integer
+        If String.IsNullOrEmpty(Stamp) Then Return 0
+        Dim Index = Stamp.LastIndexOf("."c)
+        Dim Value As Integer
+        If Index >= 0 AndAlso Integer.TryParse(Stamp.Substring(Index + 1), Value) AndAlso Value > 0 Then Return Value
+        Return 0
+    End Function
+
+    Private Function GetOfficialZipUrls(Tag As String) As List(Of String)
+        Dim Ref = If(String.IsNullOrWhiteSpace(Tag), "main", Tag)
         Dim FileName = Uri.EscapeDataString("最新正式版.zip")
         Return New List(Of String) From {
-            $"https://raw.githubusercontent.com/{OfficialRepository}/main/{FileName}",
-            $"https://github.com/{OfficialRepository}/raw/main/{FileName}"
+            $"https://raw.githubusercontent.com/{OfficialRepository}/{Uri.EscapeDataString(Ref)}/{FileName}",
+            $"https://github.com/{OfficialRepository}/raw/{Uri.EscapeDataString(Ref)}/{FileName}"
         }
     End Function
 
-    Private Function ExtractPclExecutable(ZipPath As String, TargetPath As String) As String
+    Private Function ExtractPclExecutable(ZipPath As String, TargetPath As String, RequiredForkVersion As Integer, RequiredOfficialVersion As String) As String
         Using Archive As ZipArchive = ZipFile.OpenRead(ZipPath)
             Dim Entry As ZipArchiveEntry = Nothing
             For Each Candidate As ZipArchiveEntry In Archive.Entries
@@ -409,25 +491,59 @@ Friend Module ModLauncherUpdate
                 Next
             End If
             If Entry Is Nothing Then Throw New Exception("更新包中没有找到 PCL 可执行文件。")
+            If Entry.Length > MaxUpdateExecutableSize Then Throw New Exception("更新包中的可执行文件过大，已拒绝解压。")
             If File.Exists(TargetPath) Then File.Delete(TargetPath)
-            Entry.ExtractToFile(TargetPath, True)
+            Using Source As Stream = Entry.Open()
+                Using Target As New FileStream(TargetPath, FileMode.Create, FileAccess.Write, FileShare.None)
+                    Dim Buffer(81919) As Byte
+                    Dim Total As Long = 0
+                    Do
+                        Dim ReadCount = Source.Read(Buffer, 0, Buffer.Length)
+                        If ReadCount <= 0 Then Exit Do
+                        Total += ReadCount
+                        If Total > MaxUpdateExecutableSize Then Throw New Exception("更新包中的可执行文件解压后过大，已拒绝写入。")
+                        Target.Write(Buffer, 0, ReadCount)
+                    Loop
+                End Using
+            End Using
         End Using
         Dim Info As FileVersionInfo = FileVersionInfo.GetVersionInfo(TargetPath)
         Dim ProductName = If(Info.ProductName, "")
         If Not ProductName.StartsWithF("Plain Craft Launcher", True) Then
             Throw New Exception("下载到的程序不是 PCL：" & ProductName)
         End If
+        If RequiredForkVersion > 0 Then
+            Dim ExpectedStamp = "EasierX." & RequiredForkVersion
+            Dim ProductVersion = If(Info.ProductVersion, "")
+            If Not ProductVersion.Contains(ExpectedStamp) Then
+                Throw New Exception($"下载的改版程序版本标记与发布标签不一致（需要 {ExpectedStamp}，实际 {ProductVersion}）。")
+            End If
+        End If
+        If Not String.IsNullOrEmpty(RequiredOfficialVersion) Then
+            Dim ExpectedVersion As Version = Nothing
+            Dim ActualVersion As Version = Nothing
+            If Not Version.TryParse(RequiredOfficialVersion.Trim(), ExpectedVersion) OrElse
+               Not Version.TryParse(If(Info.FileVersion, "").Trim(), ActualVersion) OrElse
+               ExpectedVersion <> ActualVersion Then
+                Throw New Exception($"下载的原版 PCL 文件版本与发布标签不一致（需要 {RequiredOfficialVersion}，实际 {Info.FileVersion}）。")
+            End If
+        End If
         Return ProductName
     End Function
 
     ''' <summary>确保缓存目录中有一份最新原版 PCL 可执行文件，供整合包导出等使用。</summary>
     Friend Function EnsureLatestOfficialExecutable(TargetBuildType As BuildTypes, Loader As LoaderBase) As String
-        Dim ZipPath = PathTemp & "OfficialPCL.zip"
-        Dim TargetPath = PathTemp & "OfficialPCL-" & CInt(TargetBuildType) & ".exe"
-        Dim Urls = GetOfficialZipUrls()
+        If TargetBuildType <> BuildTypes.Release Then
+            Throw New Exception("原版通道只提供最新正式版 PCL，不能用于下载其它构建类型。")
+        End If
+        Dim Tag = GetLatestOfficialTag()
+        Dim VersionText = Tag.TrimStart("v"c, "V"c)
+        Dim ZipPath = PathTemp & "OfficialPCL-" & Guid.NewGuid().ToString("N") & ".zip"
+        Dim TargetPath = PathTemp & "OfficialPCL-" & CInt(TargetBuildType) & "-" & Guid.NewGuid().ToString("N") & ".exe"
+        Dim Urls = GetOfficialZipUrls(Tag)
         Try
             NetDownloadByLoader(Urls, ZipPath, Loader)
-            ExtractPclExecutable(ZipPath, TargetPath)
+            ExtractPclExecutable(ZipPath, TargetPath, 0, VersionText)
             Return TargetPath
         Finally
             Try
@@ -447,4 +563,8 @@ Friend Class PclUpdateReleaseInfo
     Public Property Tag As String = ""
     Public Property ForkVersion As Integer
     Public Property DownloadUrls As List(Of String) = New List(Of String)
+    Public Property HasAsset As Boolean
+    Public Property ExpectedSize As Long
+    Public Property ExpectedSha256 As String = ""
+    Public Property IsOfficial As Boolean
 End Class
