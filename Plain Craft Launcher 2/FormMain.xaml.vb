@@ -486,6 +486,7 @@ Public Class FormMain
             Catch ex As Exception
                 Logger.Warn(ex, "清理自动更新文件失败")
             End Try
+            ModLauncherUpdate.CleanupStaleUpdateFiles()
             '上报
             Telemetry("启动")
             '开源版本提示

@@ -132,12 +132,15 @@ Friend Module ModLauncherUpdate
         End If
         RunInNewThread(
         Sub()
-            Dim ZipPath = PathTemp & "UpdatePCL.zip"
-            Dim NewExePath = PathTemp & "UpdatePCL.exe"
+            ' 更新文件必须放在 PCL 可执行文件同目录：管理员从 Program Files 运行时，
+            ' %TEMP% 对普通用户可写，不能让等待提权替换的文件落在那里。
+            Dim InstallFolder = IO.Path.GetDirectoryName(PathExe)
+            Dim UpdateToken = Guid.NewGuid().ToString("N")
+            Dim ZipPath = IO.Path.Combine(InstallFolder, ".pcl-update-" & UpdateToken & ".zip")
+            Dim NewExePath = IO.Path.Combine(InstallFolder, ".pcl-update-" & UpdateToken & ".exe")
             Try
                 EnsureExeDirectoryWritable()
                 HintUi($"正在下载{ChannelName}更新：{ReleaseInfo.Tag}", HintType.Blue)
-                Directory.CreateDirectory(PathTemp)
                 If File.Exists(ZipPath) Then File.Delete(ZipPath)
                 If File.Exists(NewExePath) Then File.Delete(NewExePath)
                 NetDownloadByLoader(ReleaseInfo.DownloadUrls, ZipPath)
@@ -163,9 +166,34 @@ Friend Module ModLauncherUpdate
                 Logger.Warn(ex, "下载启动器更新失败")
                 HintUi($"下载启动器更新失败：{ex.Message}", HintType.Red)
             Finally
+                Try
+                    If File.Exists(ZipPath) Then File.Delete(ZipPath)
+                Catch
+                End Try
+                If Not IsUpdateWaitingRestart Then
+                    Try
+                        If File.Exists(NewExePath) Then File.Delete(NewExePath)
+                    Catch
+                    End Try
+                End If
                 Interlocked.Exchange(_isUpdateDownloading, 0)
             End Try
         End Sub, "下载启动器更新", ThreadPriority.BelowNormal)
+    End Sub
+
+    ''' <summary>清理上次下载更新时遗留的临时文件；不会清理用于手动回退的 .update-backup。</summary>
+    Friend Sub CleanupStaleUpdateFiles()
+        Try
+            Dim InstallFolder = IO.Path.GetDirectoryName(PathExe)
+            If String.IsNullOrEmpty(InstallFolder) OrElse Not Directory.Exists(InstallFolder) Then Return
+            For Each FilePath In Directory.GetFiles(InstallFolder, ".pcl-update-*")
+                Try
+                    File.Delete(FilePath)
+                Catch
+                End Try
+            Next
+        Catch
+        End Try
     End Sub
 
     Private Sub EnsureExeDirectoryWritable()
@@ -212,7 +240,8 @@ Friend Module ModLauncherUpdate
                 Throw New Exception("无法移开正在运行的旧版 PCL，更新未应用：" & ex.Message, ex)
             End Try
             Try
-                File.Copy(NewFileName, OldFileName, True)
+                '新文件与 PCL 在同一目录（同一卷），移动是原子替换，避免复制中断留下半个可执行文件。
+                File.Move(NewFileName, OldFileName)
             Catch ex As Exception
                 Try
                     If File.Exists(OldFileName) Then File.Delete(OldFileName)
@@ -221,12 +250,6 @@ Friend Module ModLauncherUpdate
                     Throw New Exception($"复制新版本失败：{ex.Message}；恢复旧版本也失败：{restoreEx.Message}", ex)
                 End Try
                 Throw New Exception("复制新版本失败，已恢复旧版本：" & ex.Message, ex)
-            End Try
-            Try
-                If Not String.Equals(IO.Path.GetFullPath(NewFileName), IO.Path.GetFullPath(OldFileName), StringComparison.OrdinalIgnoreCase) AndAlso File.Exists(NewFileName) Then
-                    File.Delete(NewFileName)
-                End If
-            Catch
             End Try
             If TriggerRestart Then
                 '--update 子进程没有初始化主窗口与日志，直接使用 Process.Start 启动新版本。
