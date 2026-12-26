@@ -331,13 +331,16 @@ Public Module ModDownload
     Friend Function DownloadSmokeTest(OutputFile As String) As Integer
         Dim SmokeOk As Boolean = False
         Dim SmokeError As String = ""
+        Dim SmokeStage As String = "开始"
         Dim SmokeResult As JObject = Nothing
         Dim Worker As New Thread(
         Sub()
             Try
                 If Not HasDeveloperKey Then Throw New Exception("MC 下载通道仍被 HasDeveloperKey 关闭。")
+                SmokeStage = "加载版本列表"
                 DlClientListLoader.Start(Nothing, IsForceRestart:=True)
                 DlClientListLoader.WaitForExitTime(150000, TimeoutMessage:="等待 Minecraft 版本列表超时。")
+                SmokeStage = "检查版本列表"
                 Dim ListResult = DlClientListLoader.Output
                 If ListResult.Value Is Nothing Then Throw New Exception("Minecraft 版本列表为空。")
                 Dim Versions = TryCast(ListResult.Value("versions"), JArray)
@@ -347,9 +350,12 @@ Public Module ModDownload
                 Dim ReleaseToken As Object = If(Latest Is Nothing, Nothing, Latest("release"))
                 Dim LatestRelease As String = If(ReleaseToken Is Nothing, "", ReleaseToken.ToString())
                 If LatestRelease = "" Then Throw New Exception("Minecraft 版本列表缺少最新正式版。")
+                SmokeStage = "获取版本 JSON 地址"
                 Dim VersionJsonUrl = DlClientListGet(LatestRelease)
                 If String.IsNullOrEmpty(VersionJsonUrl) Then Throw New Exception($"无法获取 Minecraft {LatestRelease} 的版本 JSON 地址。")
+                SmokeStage = "下载版本 JSON"
                 Dim VersionJson As JObject = NetRequestByClientRetry(VersionJsonUrl, RequireJson:=True).DeserializeJson()
+                SmokeStage = "检查版本 JSON"
                 Dim JsonIdToken As Object = VersionJson("id")
                 Dim JsonId As String = If(JsonIdToken Is Nothing, "", JsonIdToken.ToString())
                 If JsonId <> LatestRelease Then Throw New Exception($"Minecraft 版本 JSON 的 ID 不匹配：{JsonId} <> {LatestRelease}。")
@@ -358,6 +364,7 @@ Public Module ModDownload
                 Dim ClientUrlToken As Object = If(ClientInfo Is Nothing, Nothing, ClientInfo("url"))
                 Dim ClientUrl As String = If(ClientUrlToken Is Nothing, "", ClientUrlToken.ToString())
                 If Not ClientUrl.StartsWithF("https://", True) Then Throw New Exception("Minecraft 版本 JSON 缺少有效的客户端下载地址。")
+                SmokeStage = "构造结果"
                 SmokeResult = New JObject From {
                     {"ok", True},
                     {"sourceName", ListResult.SourceName},
@@ -370,7 +377,7 @@ Public Module ModDownload
                 }
                 SmokeOk = True
             Catch ex As Exception
-                SmokeError = ex.ToString()
+                SmokeError = SmokeStage & "：" & ex.ToString()
             End Try
         End Sub) With {.IsBackground = True, .Name = "Download Smoke Test"}
         Worker.Start()
