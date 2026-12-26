@@ -126,6 +126,11 @@ RetryCacheCheck:
                 If e.Args.Length < 3 Then Environment.Exit(CInt(ProcessReturnValues.Fail))
                 Environment.Exit(ModPclTakeover.TakeoverSmokeTest(e.Args(1).Trim(""""), e.Args(2).Trim("""")))
             End If
+            '接手快捷方式解析与自动定位的命令行自检（用于 CI，不启动主窗口）
+            If e.Args.Length > 0 AndAlso e.Args(0) = "--takeover-locate-smoke" Then
+                If e.Args.Length < 3 Then Environment.Exit(CInt(ProcessReturnValues.Fail))
+                Environment.Exit(ModPclTakeover.TakeoverLocateSmokeTest(e.Args(1).Trim(""""), e.Args(2).Trim("""")))
+            End If
             '首次启动自动查找并接手本机原版 PCL
             If Not (e.Args.Length > 0 AndAlso e.Args(0) = "--wait") Then ModPclTakeover.AutoTakeover()
             '设置初始窗口

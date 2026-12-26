@@ -180,6 +180,55 @@ jobs:
           }
         }
 
+    - name: Smoke test PCL auto-location and shortcut parsing
+      if: matrix.configuration == 'Release'
+      shell: pwsh
+      run: |
+        $run = Join-Path $env:RUNNER_TEMP ("nscl-locate-run-" + [guid]::NewGuid().ToString("N"))
+        $old = Join-Path $env:RUNNER_TEMP ("nscl-locate-old-" + [guid]::NewGuid().ToString("N"))
+        $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) "NSCL-Locate-Smoke.lnk"
+        try {
+          New-Item -ItemType Directory -Force -Path $run, $old | Out-Null
+          Expand-Archive -Path "最新正式版.zip" -DestinationPath $old -Force
+          $oldData = Join-Path $old "PCL"
+          $game = Join-Path $old ".minecraft"
+          New-Item -ItemType Directory -Force -Path (Join-Path $oldData "Pictures"), (Join-Path $game "versions\locate-demo") | Out-Null
+          Set-Content -LiteralPath (Join-Path $oldData "Setup.ini") -Encoding UTF8 -Value @("LaunchFolderSelect:`$\.minecraft", "UiLauncherTheme:0")
+          Set-Content -LiteralPath (Join-Path $oldData "Pictures\locate.png") -Value "locate-picture"
+
+          $oldExe = Join-Path $old "Plain Craft Launcher 2.exe"
+          if (-not (Test-Path -LiteralPath $oldExe)) { throw "Official PCL executable was not extracted" }
+          $shell = New-Object -ComObject WScript.Shell
+          $shortcut = $shell.CreateShortcut($lnk)
+          $shortcut.TargetPath = $oldExe
+          $shortcut.WorkingDirectory = $old
+          $shortcut.Save()
+
+          Copy-Item -Path "Plain Craft Launcher 2\obj\Release\*" -Destination $run -Recurse -Force
+          $dataDir = Join-Path $run "NSCL"
+          if (Test-Path -LiteralPath $dataDir) { Remove-Item -LiteralPath $dataDir -Recurse -Force }
+          $probe = Join-Path $run "locate-result.json"
+          $pcl = Join-Path $run "NS Craft Launcher.exe"
+          $p = Start-Process -FilePath $pcl -ArgumentList @("--takeover-locate-smoke", "`"$lnk`"", "`"$probe`"") -Wait -PassThru
+          if (-not (Test-Path -LiteralPath $probe)) { throw "PCL auto-location smoke produced no result (exit code $($p.ExitCode))" }
+          $raw = Get-Content -LiteralPath $probe -Raw
+          Write-Host $raw
+          if ($p.ExitCode -ne 0) { throw "PCL auto-location smoke failed with exit code $($p.ExitCode)" }
+          $r = $raw | ConvertFrom-Json
+          if (-not $r.success) { throw "PCL auto-location smoke reported failure" }
+          $expectedBase = (Resolve-Path -LiteralPath $old).Path.TrimEnd('\') + '\'
+          if ($r.resolvedBase.TrimEnd('\') -ne $expectedBase.TrimEnd('\')) { throw "Shortcut target resolution was '$($r.resolvedBase)', expected '$expectedBase'" }
+          if ($r.markerStatus -ne "Imported") { throw "Auto-location did not import; marker status is '$($r.markerStatus)'" }
+          if ($r.markerSource.TrimEnd('\') -ne $expectedBase.TrimEnd('\')) { throw "Auto-location imported the wrong PCL: '$($r.markerSource)'" }
+          if ($r.launchFolderSelect.TrimEnd('\') -ne (Join-Path $old ".minecraft").TrimEnd('\')) { throw "LaunchFolderSelect was not rewritten to the old game folder" }
+          if ($r.importFolders -notlike "*$expectedBase*") { throw "NSCLImportFolders does not contain the located old PCL folder" }
+          Write-Host "PCL auto-location + shortcut parsing OK: $($r.markerSource)"
+        } finally {
+          foreach ($path in @($run, $old, $lnk, (Join-Path $env:APPDATA "NSCL"), (Join-Path $env:APPDATA "PCL"))) {
+            try { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } } catch {}
+          }
+        }
+
     - name: Build PCL Patcher
       if: matrix.configuration == 'Release'
       shell: pwsh

@@ -673,6 +673,44 @@ Public Module ModPclTakeover
         Return If(Result.Success, 0, CInt(ProcessReturnValues.Fail))
     End Function
 
+    ''' <summary>
+    ''' CI/排障用：通过一个快捷方式测试拖动入口的解析与自动定位，然后走一遍自动接手并输出 JSON。
+    ''' 不启动窗口，不需要人工拖动。
+    ''' </summary>
+    Public Function TakeoverLocateSmokeTest(LinkPath As String, OutputPath As String) As Integer
+        Dim Resolved As String = Nothing
+        Try
+            Resolved = ResolveDroppedPclBase(LinkPath)
+        Catch ex As Exception
+            Logger.Warn(ex, "接手自检解析快捷方式失败")
+        End Try
+        Try
+            AutoTakeover()
+        Catch ex As Exception
+            Logger.Error(ex, "接手自检自动定位失败")
+        End Try
+        Dim Status As String = ReadIniFileValue(MarkerPath(), "Status")
+        Dim Source As String = ReadIniFileValue(MarkerPath(), "Source")
+        Dim Success As Boolean = Not String.IsNullOrEmpty(Resolved) AndAlso Status = "Imported" AndAlso
+                                 Not String.IsNullOrEmpty(Source) AndAlso PathUtils.IsSame(AddSlash(Resolved), AddSlash(Source))
+        Try
+            Dim Payload As New Dictionary(Of String, Object) From {
+                {"success", Success},
+                {"resolvedBase", Resolved},
+                {"markerStatus", Status},
+                {"markerSource", Source},
+                {"launchFolderSelect", ReadIniFileValue(Paths.BaseThenName & "Setup.ini", "LaunchFolderSelect")},
+                {"importFolders", ReadIniFileValue(Paths.BaseThenName & "Setup.ini", "NSCLImportFolders")},
+                {"takeoverNotice", TakeoverNotice}
+            }
+            IO.File.WriteAllText(OutputPath, Newtonsoft.Json.JsonConvert.SerializeObject(Payload, Newtonsoft.Json.Formatting.Indented))
+        Catch ex As Exception
+            Logger.Warn(ex, "写入手动接手自检结果失败")
+            Return CInt(ProcessReturnValues.Fail)
+        End Try
+        Return If(Success, 0, CInt(ProcessReturnValues.Fail))
+    End Function
+
 #End Region
 
 End Module
