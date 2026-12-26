@@ -102,7 +102,7 @@ Public Class PageSetupSystem
     Private Sub ComboUpdateChannel_SelectionChanged(sender As Object, e As SelectionChangedEventArgs) Handles ComboUpdateChannel.SelectionChanged
         If AniControlEnabled <> 0 Then Return
         If ComboUpdateChannel.SelectedIndex <> 1 Then Return
-        If MyMsgBox("切换到原版 PCL 更新通道后，点击“检查更新”会下载 Meloong-Git/PCL 的官方最新正式版并覆盖当前改版程序。" & vbCrLf &
+        If MyMsgBox("切换到原版 PCL 更新通道后，点击「检查更新」会下载 Meloong-Git/PCL 的官方最新正式版并覆盖当前改版程序。" & vbCrLf &
                     "切换后日志页、整合包增量更新和本更新通道都不再可用；要回到改版需要重新运行改装工具或下载改版。",
                     "更新通道", "使用原版通道", "取消", IsWarn:=True) = 2 Then
             If e.RemovedItems.Count > 0 Then ComboUpdateChannel.SelectedItem = e.RemovedItems(0)
