@@ -325,6 +325,75 @@ Public Module ModDownload
         End Try
     End Function
 
+    ''' <summary>
+    ''' 命令行自检：验证 Minecraft 下载通道可用（版本列表与最新版本 JSON），不启动界面。
+    ''' </summary>
+    Friend Function DownloadSmokeTest(OutputFile As String) As Integer
+        Dim SmokeOk As Boolean = False
+        Dim SmokeError As String = ""
+        Dim SmokeResult As JObject = Nothing
+        Dim Worker As New Thread(
+        Sub()
+            Try
+                If Not HasDeveloperKey Then Throw New Exception("MC 下载通道仍被 HasDeveloperKey 关闭。")
+                DlClientListLoader.Start(Nothing, IsForceRestart:=True)
+                DlClientListLoader.WaitForExitTime(150000, TimeoutMessage:="等待 Minecraft 版本列表超时。")
+                Dim ListResult = DlClientListLoader.Output
+                If ListResult.Value Is Nothing Then Throw New Exception("Minecraft 版本列表为空。")
+                Dim Versions = TryCast(ListResult.Value("versions"), JArray)
+                Dim VersionCount As Integer = If(Versions Is Nothing, 0, Versions.Count)
+                If VersionCount < 200 Then Throw New Exception($"Minecraft 版本列表数量异常：{VersionCount}。")
+                Dim Latest = TryCast(ListResult.Value("latest"), JObject)
+                Dim ReleaseToken As JToken = If(Latest Is Nothing, Nothing, Latest("release"))
+                Dim LatestRelease As String = If(ReleaseToken Is Nothing, "", ReleaseToken.ToString())
+                If LatestRelease = "" Then Throw New Exception("Minecraft 版本列表缺少最新正式版。")
+                Dim VersionJsonUrl = DlClientListGet(LatestRelease)
+                If String.IsNullOrEmpty(VersionJsonUrl) Then Throw New Exception($"无法获取 Minecraft {LatestRelease} 的版本 JSON 地址。")
+                Dim VersionJson As JObject = NetRequestByClientRetry(VersionJsonUrl, RequireJson:=True).DeserializeJson()
+                Dim JsonIdToken As JToken = VersionJson("id")
+                Dim JsonId As String = If(JsonIdToken Is Nothing, "", JsonIdToken.ToString())
+                If JsonId <> LatestRelease Then Throw New Exception($"Minecraft 版本 JSON 的 ID 不匹配：{JsonId} <> {LatestRelease}。")
+                Dim Downloads As JObject = TryCast(VersionJson("downloads"), JObject)
+                Dim ClientInfo As JObject = If(Downloads Is Nothing, Nothing, TryCast(Downloads("client"), JObject))
+                Dim ClientUrlToken As JToken = If(ClientInfo Is Nothing, Nothing, ClientInfo("url"))
+                Dim ClientUrl As String = If(ClientUrlToken Is Nothing, "", ClientUrlToken.ToString())
+                If Not ClientUrl.StartsWithF("https://", True) Then Throw New Exception("Minecraft 版本 JSON 缺少有效的客户端下载地址。")
+                SmokeResult = New JObject From {
+                    {"ok", True},
+                    {"sourceName", ListResult.SourceName},
+                    {"isOfficialSource", ListResult.IsOfficial},
+                    {"versionCount", VersionCount},
+                    {"latestRelease", LatestRelease},
+                    {"versionJsonUrl", VersionJsonUrl},
+                    {"versionJsonId", JsonId},
+                    {"clientDownloadUrl", ClientUrl}
+                }
+                SmokeOk = True
+            Catch ex As Exception
+                SmokeError = ex.ToString()
+            End Try
+        End Sub) With {.IsBackground = True, .Name = "Download Smoke Test"}
+        Worker.Start()
+        If Not Worker.Join(180000) Then SmokeError = "Minecraft 下载通道自检超时。"
+        Dim FinalResult As JObject
+        If SmokeOk AndAlso SmokeResult IsNot Nothing Then
+            FinalResult = SmokeResult
+        Else
+            FinalResult = New JObject From {
+                {"ok", False},
+                {"error", If(String.IsNullOrEmpty(SmokeError), "未知错误", SmokeError)}
+            }
+        End If
+        Try
+            Dim Folder = Path.GetDirectoryName(OutputFile)
+            If Not String.IsNullOrEmpty(Folder) Then Directory.CreateDirectory(Folder)
+            File.WriteAllText(OutputFile, FinalResult.ToString(), New UTF8Encoding(False))
+        Catch
+            Return CInt(ProcessReturnValues.Fail)
+        End Try
+        Return If(SmokeOk, CInt(ProcessReturnValues.Success), CInt(ProcessReturnValues.Fail))
+    End Function
+
 #End Region
 
 #Region "DlOptiFineList | OptiFine 版本列表"

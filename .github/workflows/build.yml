@@ -94,6 +94,43 @@ jobs:
         Write-Host "ProductVersion=$($vi.ProductVersion); expectedStamp=$stamp"
         if ($vi.ProductVersion -ne $stamp) { throw "AssemblyInformationalVersion is '$($vi.ProductVersion)', expected exactly '$stamp'" }
 
+    - name: Verify MC download channel enabled
+      if: matrix.configuration == 'Release'
+      shell: pwsh
+      run: |
+        $secret = Get-Content "Plain Craft Launcher 2\Modules\ModSecret.vb" -Raw
+        if ($secret -notmatch 'Public Const HasDeveloperKey As Boolean = True') {
+          throw "The 2.99 MC download gate (HasDeveloperKey) is not enabled"
+        }
+        $page = Get-Content "Plain Craft Launcher 2\Pages\PageDownload\PageDownloadInstall.xaml.vb" -Raw
+        if ($page -notmatch 'PageLoaderInit\(LoadMinecraft, PanLoad, PanAllBack, Nothing, DlClientListLoader, AddressOf LoadMinecraft_OnFinish\)') {
+          throw "PageDownloadInstall no longer loads DlClientListLoader"
+        }
+        Write-Host "MC download gate is enabled and PageDownloadInstall uses the real version-list loader."
+
+    - name: Smoke test MC download channel
+      if: matrix.configuration == 'Release'
+      shell: pwsh
+      run: |
+        $probe = Join-Path $env:RUNNER_TEMP "easierx-download-smoke.json"
+        if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Force }
+        $pcl = (Resolve-Path "Plain Craft Launcher 2\obj\Release\Plain Craft Launcher 2.exe").Path
+        $p = Start-Process -FilePath $pcl -ArgumentList @("--download-smoke", "`"$probe`"") -PassThru
+        if (-not $p.WaitForExit(240000)) {
+          try { $p.Kill() } catch {}
+          throw "MC download smoke test timed out"
+        }
+        if (-not (Test-Path -LiteralPath $probe)) { throw "MC download smoke test produced no result (exit code $($p.ExitCode))" }
+        $raw = Get-Content -LiteralPath $probe -Raw
+        Write-Host $raw
+        if ($p.ExitCode -ne 0) { throw "MC download smoke test failed with exit code $($p.ExitCode)" }
+        $r = $raw | ConvertFrom-Json
+        if (-not $r.ok) { throw "MC download smoke test failed: $($r.error)" }
+        if ($r.versionCount -lt 200 -or [string]::IsNullOrWhiteSpace($r.latestRelease) -or [string]::IsNullOrWhiteSpace($r.versionJsonId) -or [string]::IsNullOrWhiteSpace($r.clientDownloadUrl)) {
+          throw "MC download smoke test result is incomplete"
+        }
+        Write-Host "MC download channel OK: $($r.versionCount) versions from $($r.sourceName); latest release $($r.latestRelease)"
+
     - name: Build PCL Patcher
       if: matrix.configuration == 'Release'
       shell: pwsh

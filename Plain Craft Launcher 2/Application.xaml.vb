@@ -116,6 +116,11 @@ RetryCacheCheck:
             If Environment.OSVersion.Version < New Version(6, 2) Then 'Windows 7 回退（#8519）
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Ssl3 Or SecurityProtocolType.Tls Or SecurityProtocolType.Tls11 Or SecurityProtocolType.Tls12
             End If
+            '下载通道命令行自检（用于 CI 与故障确认，不启动主窗口）
+            If e.Args.Length > 0 AndAlso e.Args(0) = "--download-smoke" Then
+                If e.Args.Length < 2 Then Environment.Exit(CInt(ProcessReturnValues.Fail))
+                Environment.Exit(CInt(DownloadSmokeTest(e.Args(1).Trim(""""))))
+            End If
             '设置初始窗口
             If Settings.Get(Of Boolean)("UiLauncherLogo") Then
                 FrmStart = New SplashScreen("Images\icon.ico")

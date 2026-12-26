@@ -5,6 +5,17 @@
 - 基于 PCL 官方开源主线 **2.99.2.0**（`7076393`）移植本项目全部功能：整合包增量更新、更新页进度与详细日志、PCL/Minecraft 日志页、可回退的 `PCLPatcher`。
 - 改版分支：`easier-x-pcl`。`VersionBranchMain` 使用 `EasierX` 标记，不冒充官方 PCL 构建。
 
+## 恢复 Minecraft 下载通道
+
+- PCL 2.99.1.0 起，公开源代码默认用 `HasDeveloperKey = False` 关闭了 MC 下载：下载页会直接提示“PCL 不再提供 MC 下载功能”，版本修改隐藏 Minecraft 组件，资源页和拖拽安装整合包也被禁用。
+- 本改版将 `ModSecret.HasDeveloperKey` 恢复为 `True`。该常量不含任何密钥，只控制下载入口；启用后恢复正常下载通道：
+  - “下载 → 原版游戏”的版本列表、正式版/快照/远古版本选择、版本安装与下载；
+  - 设置中的“文件下载源”和“版本列表源”（Mojang 官方源、BMCLAPI 镜像源）；
+  - Forge、NeoForge、Fabric、Fabric API、OptiFine、LiteLoader 等组件的下载与安装；
+  - “版本设置 → 修改”中的 Minecraft 组件；
+  - 从资源详情页或拖入 `.zip` / `.mrpack` 整合包安装并下载所需文件。
+- 构建出的 PCL 提供诊断命令 `--download-smoke <输出.json>`：实际调用下载页使用的版本列表加载器，并获取最新正式版的版本 JSON 与客户端下载地址；Windows CI 的 Release 构建会执行该检查。
+
 ## 账号存储与原版共用
 
 - 注册表路径与官方 PCL 共用 `HKCU\Software\PCL`，不再使用由开源版自带的 `PCLDebug` 命名空间。
@@ -31,7 +42,7 @@
 ### Easier × PCL 改版（默认）
 
 - “检查更新”读取 `456123739/PCL` 的 GitHub Releases，排除草稿与预发布，在标签以 `easier-x-pcl-` 开头的发布中取序号最大者。
-- 当前源码中的 `ModLauncherUpdate.ForkUpdateVersionStamp`（如 `EasierX.1`）同时写入程序集信息 `AssemblyInformationalVersion`；发布标签必须为 `easier-x-pcl-<序号>`，并附上只包含 `Plain Craft Launcher 2.exe` 的 `PCL-Easier.zip`。下载后要求解压出的 exe 带有对应 `EasierX.<序号>` 标记。
+- 当前源码中的 `ModLauncherUpdate.ForkUpdateVersionStamp`（此版为 `EasierX.2`）同时写入程序集信息 `AssemblyInformationalVersion`；发布标签必须为 `easier-x-pcl-<序号>`，并附上只包含 `Plain Craft Launcher 2.exe` 的 `PCL-Easier.zip`。下载后要求解压出的 exe 带有对应 `EasierX.<序号>` 标记。
 - GitHub API 返回资产大小时校验 zip 大小；若返回 `sha256` 摘要则校验 zip SHA256。API 不可用时会回退到发布页重定向，仍校验下载产物。
 - 标签序号大于当前序号时提示下载；下载后显示“立即重启/稍后”。选择“稍后”时，在退出 PCL 时由 `--update` 子进程替换当前可执行文件。
 - 更新暂存放在 PCL 可执行文件同目录的 `.pcl-update-<32位十六进制>.exe/.zip`，不以普通用户可写的 `%TEMP%` 承载等待管理员替换的文件；启动时清理遗留更新文件。

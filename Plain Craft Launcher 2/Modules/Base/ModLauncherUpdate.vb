@@ -17,7 +17,7 @@ Friend Module ModLauncherUpdate
     ''' 改版版本标记；每次发布改版时把末尾序号递增，并同步发布标签 easier-x-pcl-&lt;序号&gt;。
     ''' 发布时会写入程序集信息，下载后据此确认标签与二进制一致。
     ''' </summary>
-    Friend Const ForkUpdateVersionStamp As String = "EasierX.1"
+    Friend Const ForkUpdateVersionStamp As String = "EasierX.2"
     Friend ReadOnly ForkUpdateVersion As Integer = ParseForkVersionStamp(ForkUpdateVersionStamp)
     Friend Const ForkRepository As String = "456123739/PCL"
     Friend Const ForkReleaseTagPrefix As String = "easier-x-pcl-"

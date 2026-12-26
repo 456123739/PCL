@@ -17,6 +17,7 @@
 - `Tools/PCLPatcher`：带简易 UI 的 PCL 覆盖改装工具，支持拖入快捷方式、自动备份和一键还原（见 `docs/PCLPatcher.md`）。
 - 改版基于 PCL 2.99.2.0；与原版 PCL 共用 `HKCU\Software\PCL` 注册表，可直接复用原版已保存的正版账号和未过期登录缓存，但不内置微软 OAuth Client ID（见 `docs/easier-x-pcl.md`）。
 - 设置中新增“更新通道”：可选择检查并更新本仓库的 Easier × PCL 改版，或下载并切换为 Meloong-Git/PCL 的官方最新正式版。
+- 恢复 PCL 2.99 公开源代码默认关闭的 Minecraft 下载通道：原版游戏下载页、版本/组件下载、版本修改与整合包安装均可用。
 
 <br/>
 

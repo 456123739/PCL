@@ -17,7 +17,9 @@ Friend Module ModSecret
 
 #Region "网络鉴权"
 
-    Public Const HasDeveloperKey As Boolean = False
+    '2.99 公开源代码将此项设为 False，关闭了下载页、版本修改与整合包安装。
+    '该开关在公开代码中不涉及任何密钥，仅控制 MC 下载入口；本改版恢复为正常开启。
+    Public Const HasDeveloperKey As Boolean = True
 
     Friend Function SecretCdnSign(UrlWithMark As String) As String
         If Not UrlWithMark.EndsWithF("{CDN}") Then Return UrlWithMark
