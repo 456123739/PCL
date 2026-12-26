@@ -1,3 +1,6 @@
+Imports System.Windows.Automation
+Imports System.Windows.Automation.Peers
+Imports System.Windows.Automation.Provider
 Imports System.Windows.Markup
 
 <ContentProperty("Inlines")>
@@ -124,7 +127,10 @@ Public Class MyCheckBox
     End Property '内容
     Public Shared ReadOnly TextProperty As DependencyProperty = DependencyProperty.Register("Text", GetType(String), GetType(MyCheckBox), New PropertyMetadata(New PropertyChangedCallback(
     Sub(sender As DependencyObject, e As DependencyPropertyChangedEventArgs)
-        If Not IsNothing(sender) Then CType(sender, MyCheckBox).LabText.Text = e.NewValue
+        If Not IsNothing(sender) Then
+            CType(sender, MyCheckBox).LabText.Text = e.NewValue
+            AutomationProperties.SetName(CType(sender, MyCheckBox), If(e.NewValue Is Nothing, "", e.NewValue.ToString()))
+        End If
     End Sub)))
 
     '点击事件
@@ -210,6 +216,70 @@ Public Class MyCheckBox
                  AaColor(ShapeBorder, Border.BorderBrushProperty, If(Me.IsEnabled, If(Checked, "ColorBrush2", "ColorBrush1"), "ColorBrushGray5"), AnimationTimeOfMouseOut)
          }, "MyCheckBox BorderColor " & Uuid)
     End Sub
+
+    Private Sub Checkbox_KeyDown(sender As Object, e As KeyEventArgs) Handles Me.KeyDown
+        If e.IsRepeat OrElse (e.Key <> Key.Space AndAlso e.Key <> Key.Enter) Then Return
+        e.Handled = True
+        Logger.Info($"键盘切换复选框（{(Not Checked)}）：{Text}")
+        SetChecked(Not Checked, True)
+    End Sub
+
+    Private Sub Checkbox_GotFocus() Handles Me.GotFocus
+        ShapeBorder.BorderThickness = New Thickness(2)
+    End Sub
+
+    Private Sub Checkbox_LostFocus() Handles Me.LostFocus
+        ShapeBorder.BorderThickness = New Thickness(1.1)
+    End Sub
+
+    Protected Overrides Function OnCreateAutomationPeer() As AutomationPeer
+        Return New MyCheckBoxAutomationPeer(Me)
+    End Function
+
+    Private NotInheritable Class MyCheckBoxAutomationPeer
+        Inherits FrameworkElementAutomationPeer
+        Implements IToggleProvider
+
+        Private ReadOnly _owner As MyCheckBox
+
+        Public Sub New(Owner As MyCheckBox)
+            MyBase.New(Owner)
+            _owner = Owner
+        End Sub
+
+        Protected Overrides Function GetAutomationControlTypeCore() As AutomationControlType
+            Return AutomationControlType.CheckBox
+        End Function
+
+        Protected Overrides Function GetClassNameCore() As String
+            Return "MyCheckBox"
+        End Function
+
+        Protected Overrides Function GetNameCore() As String
+            Dim Name = MyBase.GetNameCore()
+            If String.IsNullOrEmpty(Name) Then Return If(_owner.Text, "")
+            Return Name
+        End Function
+
+        Protected Overrides Function IsEnabledCore() As Boolean
+            Return _owner.IsEnabled
+        End Function
+
+        Public ReadOnly Property ToggleState As ToggleState Implements IToggleProvider.ToggleState
+            Get
+                Return If(_owner.Checked, ToggleState.On, ToggleState.Off)
+            End Get
+        End Property
+
+        Public Sub Toggle() Implements IToggleProvider.Toggle
+            _owner.SetChecked(Not _owner.Checked, True)
+        End Sub
+
+        Public Overrides Function GetPattern(Pattern As PatternInterface) As Object
+            If Pattern = PatternInterface.Toggle Then Return Me
+            Return MyBase.GetPattern(Pattern)
+        End Function
+    End Class
 
 #Region "设置"
 

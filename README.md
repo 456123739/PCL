@@ -9,6 +9,13 @@
 代码并不是实时更新的，它会在每次 PCL 发布更新时同步一次。<br/>
 非常感谢社区的大力支持！
 
+### 本分支附加内容
+
+- 整合包增量更新的可靠性、事务回滚和回归测试增强（见 `docs/incremental-update-design.md`）。
+- 在 PCL 内新增“更多 → 日志”页，可查看 PCL 日志与 Minecraft 的 `latest.log` / `debug.log` / 崩溃报告 / 本次启动输出。
+- 整合包更新页显示执行进度和详细日志，完整日志写入 `PCL\UpdateLogs`。
+- `Tools/PCLPatcher`：带简易 UI 的 PCL 覆盖改装工具，支持拖入快捷方式、自动备份和一键还原（见 `docs/PCLPatcher.md`）。
+
 <br/>
 
 ### 相关资源

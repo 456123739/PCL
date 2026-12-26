@@ -51,6 +51,7 @@ Public Class PageDownloadLeft
     ''' </summary>
     Public Sub PageChange(ID As FormMain.PageSubType)
         If PageID = ID Then Return
+        If ID <> FormMain.PageSubType.DownloadPack AndAlso ModPackUpdate.OnlineTarget IsNot Nothing Then ModPackUpdate.ClearOnlineTarget()
         AniControlEnabled += 1
         Try
             PageChangeRun(PageGet(ID))

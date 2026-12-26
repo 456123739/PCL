@@ -83,10 +83,11 @@ Public Module ModWatcher
 
             '初始化进程与日志读取
             GameProcess = Loader.Input
-            GameProcess.BeginOutputReadLine()
-            GameProcess.BeginErrorReadLine()
             AddHandler GameProcess.OutputDataReceived, AddressOf LogReceived
             AddHandler GameProcess.ErrorDataReceived, AddressOf LogReceived
+            '必须先挂接异步读取事件，再开始监听；否则启动最早几行可能丢失。
+            GameProcess.BeginOutputReadLine()
+            GameProcess.BeginErrorReadLine()
 
             '初始化时钟
             RunInNewThread(

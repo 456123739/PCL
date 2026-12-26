@@ -1107,6 +1107,29 @@ Public Class FormMain
             End If
             '安装 Mod
             If PageInstanceMod.InstallMods(PathList) Then Return
+            '整合包增量更新：更新页内的 zip/mrpack，以及任意页面拖入的 .eapack
+            If Extension = "eapack" OrElse Extension = "zip" OrElse Extension = "mrpack" Then
+                Dim IsUpdatePage As Boolean = False
+                Dim UpdateTarget As McInstance = Nothing
+                RunInUiWait(
+                Sub()
+                    IsUpdatePage = FrmMain.PageCurrent = FormMain.PageType.InstanceSetup AndAlso
+                                   FrmMain.PageCurrentSub = FormMain.PageSubType.InstanceUpdate
+                    If FrmMain.PageCurrent = FormMain.PageType.InstanceSetup Then
+                        UpdateTarget = PageInstanceLeft.Instance
+                    Else
+                        UpdateTarget = McInstanceSelected
+                    End If
+                End Sub)
+                If Extension = "eapack" OrElse IsUpdatePage Then
+                    If UpdateTarget Is Nothing Then
+                        Hint("请先选择一个 Minecraft 版本，再拖入更新包！", HintType.Red)
+                    Else
+                        RunInUi(Sub() ModPackUpdate.SubmitLocal(UpdateTarget, FilePath))
+                    End If
+                    Return
+                End If
+            End If
             '安装整合包
             If {"zip", "rar", "mrpack"}.Any(Function(t) t = Extension) Then '部分压缩包是 zip 格式但后缀为 rar，总之试一试
                 Hint("正在读取压缩包……")
@@ -1283,12 +1306,20 @@ Public Class FormMain
         OtherHelp = 0
         OtherAbout = 1
         OtherTest = 2
+        ''' <summary>
+        ''' 日志页。数值与“更多”侧栏中的实际顺序保持一致。
+        ''' </summary>
+        OtherLog = 5
         InstanceOverall = 0
         InstanceSetup = 1
         InstanceModify = 2
         InstanceMod = 3
         InstanceModDisabled = 4
         InstanceExport = 5
+        ''' <summary>
+        ''' 实例整合包增量更新。数值必须与左侧栏下标一致。
+        ''' </summary>
+        InstanceUpdate = 6
     End Enum
     ''' <summary>
     ''' 获取次级页面的名称。若并非次级页面则返回空字符串，故可以以此判断是否为次级页面。
@@ -1456,6 +1487,17 @@ Public Class FormMain
         If Stack.Page = PageType.InstanceSetup AndAlso PageInstanceLeft.Instance IsNot Nothing AndAlso McInstanceLock.IsLocked(PageInstanceLeft.Instance) Then
             Hint("该版本正在被修改，暂时无法进入版本设置！", HintType.Red)
             Return
+        End If
+        '在线更新流程只跨“整合包列表”和“资源详情”两个页面，离开该流程时清除目标实例，防止误把普通整合包安装当成更新。
+        If ModPackUpdate.OnlineTarget IsNot Nothing Then
+            Select Case Stack.Page
+                Case PageType.ResourceDetail
+                Case PageType.Download
+                    Dim EffectiveSubType = If(SubType = CType(-1, PageSubType), If(FrmDownloadLeft Is Nothing, PageSubType.DownloadInstall, FrmDownloadLeft.PageID), SubType)
+                    If EffectiveSubType <> PageSubType.DownloadPack Then ModPackUpdate.ClearOnlineTarget()
+                Case Else
+                    ModPackUpdate.ClearOnlineTarget()
+            End Select
         End If
         AniControlEnabled += 1
         Try

@@ -64,3 +64,5 @@
 
 # 保留补丁签名文件的原始字节
 /patches/*.sig -text
+# 增量更新测试夹具必须逐字节一致；Windows 检出不得把 LF 转成 CRLF。
+tests/IncrementalUpdate/fixtures/** -text

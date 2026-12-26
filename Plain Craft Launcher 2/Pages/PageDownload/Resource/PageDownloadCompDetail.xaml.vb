@@ -320,6 +320,14 @@ GroupDone:
         '决定按钮显示
         BtnIntroWeb.Text = $"转到 {Project.Platform}"
         BtnIntroWiki.Visibility = If(Project.WikiId = 0, Visibility.Collapsed, Visibility.Visible)
+        If ModPackUpdate.OnlineTarget IsNot Nothing AndAlso (Project.Types And ResourceTypes.ModPack) = ResourceTypes.ModPack Then
+            HintUpdate.Text = $"正在为版本 {ModPackUpdate.OnlineTarget.Name} 选择在线更新包。点击下方版本即可分析差异；不会新建实例。"
+            HintUpdate.Visibility = Visibility.Visible
+            BtnCancelUpdate.Visibility = Visibility.Visible
+        Else
+            HintUpdate.Visibility = Visibility.Collapsed
+            BtnCancelUpdate.Visibility = Visibility.Collapsed
+        End If
 
         AniControlEnabled -= 1
     End Sub
@@ -327,9 +335,14 @@ GroupDone:
     '整合包安装
     Public Sub Install_Click(sender As MyListItem, e As EventArgs)
         Try
+            Dim File As ResourceVersion = sender.Tag
+            If ModPackUpdate.OnlineTarget IsNot Nothing AndAlso (Project.Types And ResourceTypes.ModPack) = ResourceTypes.ModPack AndAlso
+               File IsNot Nothing AndAlso File.ResourceType = ResourceTypes.ModPack Then
+                ModPackUpdate.SubmitOnline(Project, File)
+                Return
+            End If
 
             '获取基本信息
-            Dim File As ResourceVersion = sender.Tag
             Dim LoaderName As String = $"{Project.Platform} 整合包下载：{Project.TranslatedName} "
 
             '获取版本名
@@ -529,6 +542,13 @@ GroupDone:
                 Logger.Error(ex, "保存资源文件失败")
             End Try
         End Sub, "Download Resource Detail Save")
+    End Sub
+
+    Private Sub BtnCancelUpdate_Click(sender As Object, e As EventArgs) Handles BtnCancelUpdate.Click
+        ModPackUpdate.ClearOnlineTarget()
+        HintUpdate.Visibility = Visibility.Collapsed
+        BtnCancelUpdate.Visibility = Visibility.Collapsed
+        Hint("已取消在线更新选择。", HintType.Blue)
     End Sub
 
     Private Sub BtnIntroWeb_Click(sender As Object, e As EventArgs) Handles BtnIntroWeb.Click

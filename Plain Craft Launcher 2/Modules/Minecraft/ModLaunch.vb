@@ -240,6 +240,8 @@ NextInner:
         If McInstanceSelected Is Nothing Then Throw New Exception("未选择 Minecraft 版本！")
         McInstanceSelected.Load()
         If McInstanceSelected.State = McInstance.McInstanceState.Error Then Throw New Exception("Minecraft 存在问题：" & McInstanceSelected.Info)
+        '上次增量更新若在写入中被中断，启动前先完成回滚/提交，避免运行半更新实例
+        ModPackUpdate.RecoverBeforeLaunch(McInstanceSelected)
         '检查输入信息
         Dim CheckResult As String = ""
         RunInUiWait(Sub() CheckResult = McLoginAble(McLoginInput()))

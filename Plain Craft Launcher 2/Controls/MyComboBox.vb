@@ -61,13 +61,13 @@ Public Class MyComboBox
     End Sub
 
     '指向动画
-    Public Sub RefreshColor() Handles Me.IsEnabledChanged, Me.MouseEnter, Me.MouseLeave, Me.PreviewMouseLeftButtonDown, Me.PreviewMouseLeftButtonUp, Me.GotKeyboardFocus
+    Public Sub RefreshColor() Handles Me.IsEnabledChanged, Me.MouseEnter, Me.MouseLeave, Me.PreviewMouseLeftButtonDown, Me.PreviewMouseLeftButtonUp, Me.GotKeyboardFocus, Me.LostKeyboardFocus
         '判断当前颜色
         Dim ForeColorName As String
         Dim BackColorName As String
         Dim Time As Integer
         If IsEnabled Then
-            If IsMouseDown OrElse IsDropDownOpen OrElse (IsEditable AndAlso Template.FindName("PART_EditableTextBox", Me).IsFocused) Then
+            If IsMouseDown OrElse IsDropDownOpen OrElse IsKeyboardFocusWithin Then
                 ForeColorName = "ColorBrush3"
                 BackColorName = "ColorBrush7"
                 Time = 10
