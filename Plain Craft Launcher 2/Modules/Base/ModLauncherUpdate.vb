@@ -379,7 +379,7 @@ Friend Module ModLauncherUpdate
             If Entry Is Nothing Then
                 For Each Candidate As ZipArchiveEntry In Archive.Entries
                     If Candidate.Name.EndsWithF(".exe", True) AndAlso
-                       Not Candidate.Name.Contains("PCLPatcher", StringComparison.OrdinalIgnoreCase) Then
+                       Candidate.Name.IndexOf("PCLPatcher", StringComparison.OrdinalIgnoreCase) < 0 Then
                         Entry = Candidate
                         Exit For
                     End If
