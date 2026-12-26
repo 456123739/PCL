@@ -223,6 +223,7 @@
     <Compile Include="Modules\Minecraft\ModPackUpdate.vb" />
     <Compile Include="Modules\Minecraft\UpdateTaskLoaders.vb" />
     <Compile Include="Modules\Minecraft\UpdateRunLog.vb" />
+    <Compile Include="Modules\Base\ModLauncherUpdate.vb" />
     <Compile Include="Modules\ThirdParty\DragHelper.vb" />
     <Compile Include="My Project\Resources.Designer.vb">
       <AutoGen>True</AutoGen>

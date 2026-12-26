@@ -21,6 +21,9 @@
         <local:MyComboBox x:Name="ComboAccounts" Grid.Row="2" />
         <local:MyButton Text="登录" x:Name="BtnLogin" ColorType="Highlight" 
                         Height="28" Width="60" Margin="10,0,0,0" Grid.Row="2" Grid.Column="1" />
+        <TextBlock x:Name="LabLoginHint" Grid.Row="3" Grid.ColumnSpan="2" Margin="0,8,0,0" FontSize="11.5"
+                   Foreground="{DynamicResource ColorBrush2}" TextWrapping="WrapWithOverflow" Visibility="Collapsed"
+                   Text="本改版不内置微软登录应用 ID：可直接使用原版 PCL 已登录且未过期的账号；令牌过期后请先在原版 PCL 刷新登录。" />
         <Grid Grid.Row="4" Grid.ColumnSpan="2" Opacity="0.3" Margin="2,30,2,0" HorizontalAlignment="Center">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />

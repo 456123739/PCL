@@ -549,7 +549,8 @@ NextInner:
         Data.Progress = 0.05
         '检查是否已经登录完成
         Dim ExpiresAt = Settings.Get(Of Long)("CacheMsV2Expires")
-        If Not Data.IsForceRestarting AndAlso '不要求强行重启
+        '未内置 Client ID 时无法刷新令牌；即使从登录页要求重启登录，也可直接复用尚未过期的缓存完成快捷登录。
+        If (Not Data.IsForceRestarting OrElse String.IsNullOrEmpty(OAuthClientId)) AndAlso
            ExpiresAt > 0 AndAlso ExpiresAt > ToUnixTimestampUtc(Date.UtcNow) AndAlso 'AccessToken 尚未过期
            Input.UserName = Settings.Get(Of String)("CacheMsV2Name") Then
             Data.Output = New McLoginResult With {
@@ -561,6 +562,12 @@ NextInner:
             }
             McLaunchLog("无需登录，AccessToken 尚未过期")
             GoTo SkipLogin
+        End If
+        '本改版不内置微软 OAuth Client ID，只能复用原版 PCL 保存且尚未过期的令牌。
+        '令牌过期后刷新必须由签发它的原版 PCL 完成（或由用户自行提供 PCL_MS_CLIENT_ID）。
+        If String.IsNullOrEmpty(OAuthClientId) Then
+            Throw New Exception("$当前改版不内置微软登录 Client ID，无法发起新登录或刷新已过期的账号令牌。" & vbCrLf &
+                                "请先在原版 PCL 中登录并启动一次该账号，然后回到本改版使用快捷登录；缓存令牌有效期间可直接一键启动。")
         End If
         '尝试登录
         Dim OAuthTokens As (OAuthAccessToken As String, OAuthRefreshToken As String)

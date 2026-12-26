@@ -3,9 +3,9 @@
 Friend Module ModSecret
 
     '标注 PCL 的不同分支，仅用于替换标记
-    Public Const VersionBranchMain As String = "OpenSource"
-    '在开源版的注册表与常规版的注册表隔离，以防数据冲突
-    Public Const RegFolder As String = "PCLDebug"
+    Public Const VersionBranchMain As String = "EasierX"
+    '与原版 PCL 共用注册表和账号存储，便于直接复用已登录的账号缓存
+    Public Const RegFolder As String = "PCL"
     '用于微软登录的 ClientId
     Public OAuthClientId As String = If(Environment.GetEnvironmentVariable("PCL_MS_CLIENT_ID"), "")
     'CurseForge API Key
@@ -147,18 +147,19 @@ Friend Module ModSecret
 #Region "更新"
 
     Friend Sub UpdateCheckByButton()
-        Hint("该版本中不包含更新功能……")
+        ModLauncherUpdate.CheckByButton()
     End Sub
 
     Friend IsUpdateWaitingRestart As Boolean = False
     Public Sub UpdateRestart(TriggerRestartAndByEnd As Boolean)
+        ModLauncherUpdate.RestartForUpdate(TriggerRestartAndByEnd)
     End Sub
     Public Sub UpdateReplace(ProcessId As Integer, OldFileName As String, NewFileName As String, TriggerRestart As Boolean)
+        ModLauncherUpdate.ReplaceExecutable(ProcessId, OldFileName, NewFileName, TriggerRestart)
     End Sub
 
     Friend Function DownloadLatestPCL(TargetBuildType As BuildTypes, LoaderToSyncProgress As LoaderBase) As String
-        '注意：如果要自行实现这个功能，请换用另一个文件路径，以免与官方版本冲突
-        Return $"{Paths.AppDataThenName}UpdateBase.{TargetBuildType}.exe"
+        Return ModLauncherUpdate.EnsureLatestOfficialExecutable(TargetBuildType, LoaderToSyncProgress)
     End Function
 
 #End Region
@@ -193,7 +194,35 @@ Friend Module ModSecret
     ''' 获取设备识别码。
     ''' </summary>
     Friend Function GetIdentify() As String
-        Return "0000-0000-0000-0000"
+        '必须与原版 PCL 的算法保持一致，否则无法解密原版保存在注册表中的账号缓存。
+        Try
+            If ModBase.ApplicationStartTick < 1 Then Return "0000-0000-0000-0000"
+
+            Dim LastConfig As String
+            Try
+                LastConfig = RegistryUtils.TryRead("HKEY_LOCAL_MACHINE\SYSTEM\HardwareConfig", "LastConfig", "Unknown").ToString().ToUpperInvariant().Trim("{"c, "}"c)
+            Catch ex As Exception
+                Logger.Warn(ex, "获取主板标识码失败")
+                LastConfig = "Unknown"
+            End Try
+
+            Dim Seed As String
+            Try
+                Seed = Settings.Get(Of String)("Identify")
+            Catch ex As Exception
+                Seed = ""
+            End Try
+            If Seed.Length < 3 Then
+                Seed = ModBase.GetTimeMs().ToString() & My.Computer.Info.AvailablePhysicalMemory.ToString()
+                Settings.Set("Identify", Seed)
+            End If
+
+            Dim Hash As String = (LastConfig & Seed).GetStableHashCode().ToString("X").EnsureLength("7"c, 16)
+            Return Hash.Substring(4, 4) & "-" & Hash.Substring(12, 4) & "-" & Hash.Substring(0, 4) & "-" & Hash.Substring(8, 4)
+        Catch ex As Exception
+            Logger.Warn(ex, "获取设备识别码失败")
+            Return "0000-0000-0000-0000"
+        End Try
     End Function
 
 #End Region
