@@ -38,7 +38,7 @@ NS Craft Launcher 是基于 **Plain Craft Launcher 2.99.2.0** 开源代码继续
 
 ## 构建与验证
 
-- 完整构建与发布前验证由 GitHub Actions 的 [Build 工作流](.github/workflows/build.yml) 在 Windows 上完成：Release/Debug 构建、C# 增量更新测试、版本标记检查、MC 下载通道自检、接手流程自检（`--takeover-smoke`）、PCLPatcher 自测。
+- 完整构建与发布前验证由 GitHub Actions 的 [Build 工作流](.github/workflows/build.yml) 在 Windows 上完成：Release/Debug 构建、C# 增量更新测试、版本标记检查、MC 下载通道自检、接手流程自检（`--takeover-smoke` / `--takeover-locate-smoke`）、PCLPatcher 自测。
 - 接手自检会构造一个带 `PCL\Setup.ini`、图片、音乐、自定义主页和 `%APPDATA%\PCL\CustomSkin.png` 的旧 PCL 环境，验证导入后 `LaunchFolderSelect` 被正确改写为绝对路径、游戏目录只建立引用而不复制 `.minecraft`、实例配置与个性化资源可用。
 - 本地 C# 测试：
   ```bash

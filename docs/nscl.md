@@ -87,7 +87,7 @@ NSCL 首次启动时，若尚未生成接手标记 `NSCL\PCL-Takeover.ini`，会
 
 ## 测试与构建
 
-- `.github/workflows/build.yml` 在 Windows 上构建 Debug/Release，执行增量更新 C# 测试、版本标记校验、MC 下载自检、NSCL 接手自检（`--takeover-smoke`）和 `PCLPatcher` 自测。
+- `.github/workflows/build.yml` 在 Windows 上构建 Debug/Release，执行增量更新 C# 测试、版本标记校验、MC 下载自检、NSCL 接手自检（`--takeover-smoke`）与自动定位/快捷方式自检（`--takeover-locate-smoke`），以及 `PCLPatcher` 自测。
 - 接手自检会准备一份模拟旧 PCL 目录，验证：
   - `Setup.ini` 与个性化资源被复制；
   - `LaunchFolderSelect` 从 `$\.minecraft` 改写为原路径的绝对路径；
@@ -95,6 +95,7 @@ NSCL 首次启动时，若尚未生成接手标记 `NSCL\PCL-Takeover.ini`，会
   - 原游戏目录被写入 `NSCLImportFolders`；
   - `%APPDATA%\NSCL\CustomSkin.png` 被接手；
   - `PCL-Takeover.ini` 标记生成。
+- 自动定位自检会创建真实的官方 PCL 文件、`PCL\` 数据、桌面 `.lnk` 快捷方式，再把 NSCL 复制到独立目录运行并确认：快捷方式解析到正确根目录、自动定位选中该目录、写出 `Imported` 标记并把 `LaunchFolderSelect` 改写为原游戏目录的绝对路径。
 - 新图片资源已注册为 WPF `Resource`：`Images\TitleLogo.png`、`Images\NSCLMark.png`、`Images\NSCLFullLogo.png`；`Images\icon.ico` 与 `Images\Heads\Logo.png` 换成 NSCL 透明图标。
 
 ## 兼容标识表
