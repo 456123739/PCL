@@ -365,16 +365,16 @@ Public Module ModDownload
                 Dim ClientUrl As String = If(ClientUrlToken Is Nothing, "", ClientUrlToken.ToString())
                 If Not ClientUrl.StartsWithF("https://", True) Then Throw New Exception("Minecraft 版本 JSON 缺少有效的客户端下载地址。")
                 SmokeStage = "构造结果"
-                SmokeResult = New JObject From {
-                    {"ok", True},
-                    {"sourceName", ListResult.SourceName},
-                    {"isOfficialSource", ListResult.IsOfficial},
-                    {"versionCount", VersionCount},
-                    {"latestRelease", LatestRelease},
-                    {"versionJsonUrl", VersionJsonUrl},
-                    {"versionJsonId", JsonId},
-                    {"clientDownloadUrl", ClientUrl}
-                }
+                '逐项赋值，避免旧版 VB 编译器在混合类型集合初始化时错误选择 JObject.Add 重载。
+                SmokeResult = New JObject
+                SmokeResult("ok") = True
+                SmokeResult("sourceName") = ListResult.SourceName
+                SmokeResult("isOfficialSource") = ListResult.IsOfficial
+                SmokeResult("versionCount") = VersionCount
+                SmokeResult("latestRelease") = LatestRelease
+                SmokeResult("versionJsonUrl") = VersionJsonUrl
+                SmokeResult("versionJsonId") = JsonId
+                SmokeResult("clientDownloadUrl") = ClientUrl
                 SmokeOk = True
             Catch ex As Exception
                 SmokeError = SmokeStage & "：" & ex.ToString()
@@ -386,10 +386,9 @@ Public Module ModDownload
         If SmokeOk AndAlso SmokeResult IsNot Nothing Then
             FinalResult = SmokeResult
         Else
-            FinalResult = New JObject From {
-                {"ok", False},
-                {"error", If(String.IsNullOrEmpty(SmokeError), "未知错误", SmokeError)}
-            }
+            FinalResult = New JObject
+            FinalResult("ok") = False
+            FinalResult("error") = If(String.IsNullOrEmpty(SmokeError), "未知错误", SmokeError)
         End If
         Try
             Dim Folder = Path.GetDirectoryName(OutputFile)
