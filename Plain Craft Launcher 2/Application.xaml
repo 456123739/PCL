@@ -28,7 +28,7 @@
             <SolidColorBrush x:Key="ColorBrush6">#d0e9ec</SolidColorBrush>
             <SolidColorBrush x:Key="ColorBrush7">#e8f4f5</SolidColorBrush>
             <SolidColorBrush x:Key="ColorBrush8">#f1f8f9</SolidColorBrush>
-            <SolidColorBrush x:Key="ColorBrushBg0">#75afb6</SolidColorBrush>
+            <SolidColorBrush x:Key="ColorBrushBg0">#75aeb6</SolidColorBrush>
             <SolidColorBrush x:Key="ColorBrushBg1">#bee8f4f5</SolidColorBrush>
             <Color x:Key="ColorObject1">#31393a</Color>
             <Color x:Key="ColorObject2">#2a6068</Color>
@@ -38,7 +38,7 @@
             <Color x:Key="ColorObject6">#d0e9ec</Color>
             <Color x:Key="ColorObject7">#e8f4f5</Color>
             <Color x:Key="ColorObject8">#f1f8f9</Color>
-            <Color x:Key="ColorObjectBg0">#75afb6</Color>
+            <Color x:Key="ColorObjectBg0">#75aeb6</Color>
             <Color x:Key="ColorObjectBg1">#bee8f4f5</Color>
             <SolidColorBrush x:Key="ColorBrushGray1">#404040</SolidColorBrush>
             <SolidColorBrush x:Key="ColorBrushGray2">#737373</SolidColorBrush>

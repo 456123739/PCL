@@ -55,7 +55,7 @@ Friend Module ModSecret
     Public Color6 As New MyColor(208, 233, 236)
     Public Color7 As New MyColor(232, 244, 245)
     Public Color8 As New MyColor(241, 248, 249)
-    Public ColorBg0 As New MyColor(117, 175, 182)
+    Public ColorBg0 As New MyColor(117, 174, 182)
     Public ColorBg1 As New MyColor(190, Color7)
     Public ColorGray1 As New MyColor(64, 64, 64)
     Public ColorGray2 As New MyColor(115, 115, 115)
@@ -165,9 +165,10 @@ Friend Module ModSecret
     ''' 计算 sRGB 相对亮度，用于顶栏白字的 WCAG 对比度保护。
     ''' </summary>
     Private Function GetRelativeLuminance(C As MyColor) As Double
-        Dim RR = Math.Max(0.0, Math.Min(255.0, C.R)) / 255.0
-        Dim GG = Math.Max(0.0, Math.Min(255.0, C.G)) / 255.0
-        Dim BB = Math.Max(0.0, Math.Min(255.0, C.B)) / 255.0
+        'WPF 最终会把通道量化为 8 位，这里先取整，保证判定的对比度就是实际渲染值。
+        Dim RR = MyColor.ClampToByte(C.R) / 255.0
+        Dim GG = MyColor.ClampToByte(C.G) / 255.0
+        Dim BB = MyColor.ClampToByte(C.B) / 255.0
         RR = If(RR <= 0.04045, RR / 12.92, ((RR + 0.055) / 1.055) ^ 2.4)
         GG = If(GG <= 0.04045, GG / 12.92, ((GG + 0.055) / 1.055) ^ 2.4)
         BB = If(BB <= 0.04045, BB / 12.92, ((BB + 0.055) / 1.055) ^ 2.4)

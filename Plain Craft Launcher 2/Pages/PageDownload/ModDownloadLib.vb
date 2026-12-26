@@ -1780,7 +1780,7 @@ Retry:
         Dim LoaderList As New List(Of LoaderBase)
         Dim ManagedFileSources As New Dictionary(Of String, String)
         '添加忽略标识
-        LoaderList.Add(New LoaderTask(Of Integer, Integer)("添加忽略标识", Sub() FileUtils.Write(VersionFolder & ".pclignore", "用于临时地在 PCL 的版本列表中屏蔽此版本。")) With {.Show = False})
+        LoaderList.Add(New LoaderTask(Of Integer, Integer)("添加忽略标识", Sub() FileUtils.Write(VersionFolder & ".pclignore", "用于临时地在 NSCL 的版本列表中屏蔽此版本。")) With {.Show = False})
         'Fabric API
         If Request.Components.FabricApiVersion IsNot Nothing Then
             Dim DownloadFile = Request.FabricApi.ToNetFile(ModsTempFolder, ResourceVersion.DownloadReason.Dependency, Request.Components.MinecraftVersion, ModLoaders.Fabric)

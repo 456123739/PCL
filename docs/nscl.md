@@ -98,7 +98,7 @@ NSCL 首次启动时，若尚未生成接手标记 `NSCL\PCL-Takeover.ini`，会
   - `PCL-Takeover.ini` 标记生成。
 - 自动定位自检会创建真实的官方 PCL 文件、`PCL\` 数据、桌面 `.lnk` 快捷方式，再把 NSCL 复制到独立目录运行并确认：快捷方式解析到正确根目录、自动定位选中该目录、写出 `Imported` 标记并把 `LaunchFolderSelect` 改写为原游戏目录的绝对路径。
 - 新图片资源已注册为 WPF `Resource`：`Images\TitleLogo.png`、`Images\NSCLMark.png`、`Images\NSCLFullLogo.png`；`Images\icon.ico` 与 `Images\Heads\Logo.png` 换成 NSCL 透明图标。
-- 小尺寸图标采用分级方案：`Images\icon.ico` 的 16–40 px 帧使用深墨色圆角底加亮青 N 字标（保留原 Logo 的心电图折线），48 px 及以上帧继续使用完整立方体 Logo；`TitleLogo.png` 与 34 px 的关于页头像也使用小尺寸字标，保证桌面、任务栏和顶栏上都清晰可辨。可用 `python3 branding/build_icons.py` 从透明原图重新生成，源文件为 `branding/nscl-logo.png` 与 `branding/nscl-mark.png`。
+- 小尺寸图标采用分级方案：`Images\icon.ico` 的 16–40 px 帧使用深墨色圆角底加亮青 N 字标（N 字剪影取自原 Logo 的 N 与心电折线组合，大尺寸帧中折线完整保留），48 px 及以上帧继续使用完整立方体 Logo；`TitleLogo.png` 与 34 px 的关于页头像也使用小尺寸字标，保证桌面、任务栏和顶栏上都清晰可辨。可用 `python3 branding/build_icons.py` 从透明原图重新生成，源文件为 `branding/nscl-logo.png` 与 `branding/nscl-mark.png`。
 
 ## 兼容标识表
 
