@@ -369,10 +369,21 @@ Friend Module ModLauncherUpdate
 
     Private Function ExtractPclExecutable(ZipPath As String, TargetPath As String) As String
         Using Archive As ZipArchive = ZipFile.OpenRead(ZipPath)
-            Dim Entry = Archive.Entries.FirstOrDefault(Function(E) String.Equals(E.Name, "Plain Craft Launcher 2.exe", StringComparison.OrdinalIgnoreCase))
+            Dim Entry As ZipArchiveEntry = Nothing
+            For Each Candidate As ZipArchiveEntry In Archive.Entries
+                If String.Equals(Candidate.Name, "Plain Craft Launcher 2.exe", StringComparison.OrdinalIgnoreCase) Then
+                    Entry = Candidate
+                    Exit For
+                End If
+            Next
             If Entry Is Nothing Then
-                Entry = Archive.Entries.FirstOrDefault(Function(E) E.Name.EndsWithF(".exe", True) AndAlso
-                                                                     Not E.Name.Contains("PCLPatcher", StringComparison.OrdinalIgnoreCase))
+                For Each Candidate As ZipArchiveEntry In Archive.Entries
+                    If Candidate.Name.EndsWithF(".exe", True) AndAlso
+                       Not Candidate.Name.Contains("PCLPatcher", StringComparison.OrdinalIgnoreCase) Then
+                        Entry = Candidate
+                        Exit For
+                    End If
+                Next
             End If
             If Entry Is Nothing Then Throw New Exception("更新包中没有找到 PCL 可执行文件。")
             If File.Exists(TargetPath) Then File.Delete(TargetPath)
