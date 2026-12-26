@@ -332,7 +332,7 @@ Public Module ModDownload
         Dim SmokeOk As Boolean = False
         Dim SmokeError As String = ""
         Dim SmokeStage As String = "开始"
-        Dim SmokeResult As JObject = Nothing
+        Dim SmokeJson As String = ""
         Dim Worker As New Thread(
         Sub()
             Try
@@ -365,16 +365,18 @@ Public Module ModDownload
                 Dim ClientUrl As String = If(ClientUrlToken Is Nothing, "", ClientUrlToken.ToString())
                 If Not ClientUrl.StartsWithF("https://", True) Then Throw New Exception("Minecraft 版本 JSON 缺少有效的客户端下载地址。")
                 SmokeStage = "构造结果"
-                '逐项赋值，避免旧版 VB 编译器在混合类型集合初始化时错误选择 JObject.Add 重载。
-                SmokeResult = New JObject
-                SmokeResult("ok") = True
-                SmokeResult("sourceName") = ListResult.SourceName
-                SmokeResult("isOfficialSource") = ListResult.IsOfficial
-                SmokeResult("versionCount") = VersionCount
-                SmokeResult("latestRelease") = LatestRelease
-                SmokeResult("versionJsonUrl") = VersionJsonUrl
-                SmokeResult("versionJsonId") = JsonId
-                SmokeResult("clientDownloadUrl") = ClientUrl
+                '用普通字典 + JsonConvert 输出，避免旧版 VB 编译器向 JObject 赋字符串时生成错误的强制转换。
+                Dim Payload As New Dictionary(Of String, Object) From {
+                    {"ok", True},
+                    {"sourceName", ListResult.SourceName},
+                    {"isOfficialSource", ListResult.IsOfficial},
+                    {"versionCount", VersionCount},
+                    {"latestRelease", LatestRelease},
+                    {"versionJsonUrl", VersionJsonUrl},
+                    {"versionJsonId", JsonId},
+                    {"clientDownloadUrl", ClientUrl}
+                }
+                SmokeJson = Newtonsoft.Json.JsonConvert.SerializeObject(Payload)
                 SmokeOk = True
             Catch ex As Exception
                 SmokeError = SmokeStage & "：" & ex.ToString()
@@ -382,18 +384,19 @@ Public Module ModDownload
         End Sub) With {.IsBackground = True, .Name = "Download Smoke Test"}
         Worker.Start()
         If Not Worker.Join(180000) Then SmokeError = "Minecraft 下载通道自检超时。"
-        Dim FinalResult As JObject
-        If SmokeOk AndAlso SmokeResult IsNot Nothing Then
-            FinalResult = SmokeResult
+        Dim FinalJson As String
+        If SmokeOk AndAlso Not String.IsNullOrEmpty(SmokeJson) Then
+            FinalJson = SmokeJson
         Else
-            FinalResult = New JObject
-            FinalResult("ok") = False
-            FinalResult("error") = If(String.IsNullOrEmpty(SmokeError), "未知错误", SmokeError)
+            FinalJson = Newtonsoft.Json.JsonConvert.SerializeObject(New Dictionary(Of String, Object) From {
+                {"ok", False},
+                {"error", If(String.IsNullOrEmpty(SmokeError), "未知错误", SmokeError)}
+            })
         End If
         Try
             Dim Folder = Path.GetDirectoryName(OutputFile)
             If Not String.IsNullOrEmpty(Folder) Then Directory.CreateDirectory(Folder)
-            File.WriteAllText(OutputFile, FinalResult.ToString(), New UTF8Encoding(False))
+            File.WriteAllText(OutputFile, FinalJson, New UTF8Encoding(False))
         Catch
             Return CInt(ProcessReturnValues.Fail)
         End Try
