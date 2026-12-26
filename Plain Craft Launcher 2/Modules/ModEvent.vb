@@ -397,12 +397,12 @@ Public Class CustomEvent
             '相对 PCL 本地帮助文件夹的路径
             Location = Paths.BaseThenName & "Help\" & RelativeUrl
             WorkingDir = Paths.BaseThenName & "Help\"
-            Logger.Info($"自定义事件中由相对 PCL 本地帮助文件夹的路径{Type}：{Location}")
+            Logger.Info($"自定义事件中由相对 NSCL 本地帮助文件夹的路径{Type}：{Location}")
         ElseIf Type = EventType.打开帮助 AndAlso FileUtils.Exists(PathTemp & "Help\" & RelativeUrl) Then
             '相对 PCL 自带帮助文件夹的路径
             Location = PathTemp & "Help\" & RelativeUrl
             WorkingDir = PathTemp & "Help\"
-            Logger.Info($"自定义事件中由相对 PCL 自带帮助文件夹的路径{Type}：{Location}")
+            Logger.Info($"自定义事件中由相对 NSCL 自带帮助文件夹的路径{Type}：{Location}")
         ElseIf Type = EventType.打开文件 OrElse Type = EventType.执行命令 Then
             '直接使用原有路径启动程序
             Location = RelativeUrl

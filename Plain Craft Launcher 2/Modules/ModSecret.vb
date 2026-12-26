@@ -46,16 +46,16 @@ Friend Module ModSecret
 
 #Region "主题"
 
-    'NSCL 水墨青初始色阶；最终颜色由 ThemeRefresh 根据所选主题重新生成
-    Public Color1 As New MyColor(51, 60, 61)
-    Public Color2 As New MyColor(52, 118, 127)
-    Public Color3 As New MyColor(67, 152, 163)
-    Public Color4 As New MyColor(92, 177, 188)
-    Public Color5 As New MyColor(168, 214, 220)
-    Public Color6 As New MyColor(219, 238, 240)
-    Public Color7 As New MyColor(237, 246, 248)
-    Public Color8 As New MyColor(244, 250, 251)
-    Public ColorBg0 As New MyColor(137, 190, 196)
+    'NSCL 水墨青初始色阶（与 ThemeRefresh 实际生成值一致）；最终颜色由 ThemeRefresh 根据所选主题重新生成
+    Public Color1 As New MyColor(49, 57, 58)
+    Public Color2 As New MyColor(42, 96, 104)
+    Public Color3 As New MyColor(54, 124, 133)
+    Public Color4 As New MyColor(66, 152, 163)
+    Public Color5 As New MyColor(143, 202, 209)
+    Public Color6 As New MyColor(208, 233, 236)
+    Public Color7 As New MyColor(232, 244, 245)
+    Public Color8 As New MyColor(241, 248, 249)
+    Public ColorBg0 As New MyColor(117, 175, 182)
     Public ColorBg1 As New MyColor(190, Color7)
     Public ColorGray1 As New MyColor(64, 64, 64)
     Public ColorGray2 As New MyColor(115, 115, 115)
@@ -160,6 +160,45 @@ Friend Module ModSecret
         ColorLightAdjust = LightAdjust
         ColorHueTopbarDelta = TopbarDelta
     End Sub
+
+    ''' <summary>
+    ''' 计算 sRGB 相对亮度，用于顶栏白字的 WCAG 对比度保护。
+    ''' </summary>
+    Private Function GetRelativeLuminance(C As MyColor) As Double
+        Dim RR = Math.Max(0.0, Math.Min(255.0, C.R)) / 255.0
+        Dim GG = Math.Max(0.0, Math.Min(255.0, C.G)) / 255.0
+        Dim BB = Math.Max(0.0, Math.Min(255.0, C.B)) / 255.0
+        RR = If(RR <= 0.04045, RR / 12.92, ((RR + 0.055) / 1.055) ^ 2.4)
+        GG = If(GG <= 0.04045, GG / 12.92, ((GG + 0.055) / 1.055) ^ 2.4)
+        BB = If(BB <= 0.04045, BB / 12.92, ((BB + 0.055) / 1.055) ^ 2.4)
+        Return 0.2126 * RR + 0.7152 * GG + 0.0722 * BB
+    End Function
+
+    Private Function GetWhiteContrast(C As MyColor) As Double
+        Return 1.05 / (GetRelativeLuminance(C) + 0.05)
+    End Function
+
+    ''' <summary>
+    ''' 将顶栏亮度限制在白色标题文字仍可读的范围（所有渐变色标至少 4.5:1，留少量余量）。
+    ''' </summary>
+    Private Function GetSafeTopbarLight(Deltas As Integer(), RequestedBase As Integer) As Integer
+        Try
+            For Candidate As Integer = RequestedBase To 0 Step -1
+                Dim Safe As Boolean = True
+                For i = 0 To 2
+                    If GetWhiteContrast(New MyColor().FromHSL2(ColorHue + Deltas(i), ColorSat, Candidate)) < 4.6 Then
+                        Safe = False
+                        Exit For
+                    End If
+                Next
+                If Safe AndAlso GetWhiteContrast(New MyColor().FromHSL2(ColorHue + Deltas(1), ColorSat, Candidate + 6)) < 4.6 Then Safe = False
+                If Safe Then Return Candidate
+            Next
+        Catch ex As Exception
+            Logger.Warn(ex, "计算安全顶栏亮度失败")
+        End Try
+        Return 0
+    End Function
     Public Sub ThemeRefreshMain()
         RunInUi(
         Sub()
@@ -167,9 +206,10 @@ Friend Module ModSecret
             '顶部条背景
             Dim Brush = New LinearGradientBrush With {.EndPoint = New Point(1, 0), .StartPoint = New Point(0, 0)}
             Dim Deltas = ColorHueTopbarDelta.Switch(Function(d) New Integer() {-d, 0, d}, Function(d) d)
-            Brush.GradientStops.Add(New GradientStop With {.Offset = 0, .Color = New MyColor().FromHSL2(ColorHue + Deltas(0), ColorSat, 48 + ColorLightAdjust)})
-            Brush.GradientStops.Add(New GradientStop With {.Offset = 0.5, .Color = New MyColor().FromHSL2(ColorHue + Deltas(1), ColorSat, 54 + ColorLightAdjust)})
-            Brush.GradientStops.Add(New GradientStop With {.Offset = 1, .Color = New MyColor().FromHSL2(ColorHue + Deltas(2), ColorSat, 48 + ColorLightAdjust)})
+            Dim TopbarLight As Integer = GetSafeTopbarLight(Deltas, 48 + ColorLightAdjust)
+            Brush.GradientStops.Add(New GradientStop With {.Offset = 0, .Color = New MyColor().FromHSL2(ColorHue + Deltas(0), ColorSat, TopbarLight)})
+            Brush.GradientStops.Add(New GradientStop With {.Offset = 0.5, .Color = New MyColor().FromHSL2(ColorHue + Deltas(1), ColorSat, TopbarLight + 6)})
+            Brush.GradientStops.Add(New GradientStop With {.Offset = 1, .Color = New MyColor().FromHSL2(ColorHue + Deltas(2), ColorSat, TopbarLight)})
             FrmMain.PanTitle.Background = Brush
             FrmMain.PanTitle.Background.Freeze()
             '主页面背景

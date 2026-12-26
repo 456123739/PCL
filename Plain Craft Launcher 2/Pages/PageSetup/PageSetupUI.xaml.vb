@@ -347,7 +347,7 @@ Refresh:
                                                     filter:={({"lnk", "exe"}, "原 PCL 快捷方式或程序")}).FirstOrDefault()
         If String.IsNullOrEmpty(FileName) Then Return
         If Not ModPclTakeover.TryImportFromPath(FileName) Then
-            Hint("这不是可识别的原版 PCL 快捷方式或程序。也可以直接把原 PCL 快捷方式拖进主窗口。", HintType.Red)
+            Hint("这不是可识别的原版 PCL 快捷方式或程序。也可以直接把原 PCL 的快捷方式、程序、数据文件夹或根文件夹拖进主窗口。", HintType.Red)
         End If
     End Sub
 

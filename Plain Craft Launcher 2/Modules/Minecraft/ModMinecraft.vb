@@ -80,7 +80,7 @@ Public Module ModMinecraft
                     End If
                 Next
             Catch ex As Exception
-                Logger.Warn(ex, "扫描 PCL 所在文件夹中是否有 MC 文件夹失败")
+                Logger.Warn(ex, "扫描 NSCL 所在文件夹中是否有 MC 文件夹失败")
             End Try
 
             '扫描官启文件夹

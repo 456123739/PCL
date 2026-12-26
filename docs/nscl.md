@@ -25,7 +25,7 @@ NSCL 首次启动时，若尚未生成接手标记 `NSCL\PCL-Takeover.ini`，会
 ### 手动入口
 
 - **把原 PCL 快捷方式拖进 NSCL 主窗口**即可；也可以拖入 `Plain Craft Launcher 2.exe`、旧 PCL 程序或它的数据文件夹。
-- 设置 → 启动器 → 基础 → **从原 PCL 接手…** 可以选择快捷方式或程序。
+- 设置 → 个性化 → 基础 → **从原 PCL 接手…** 可以选择快捷方式或程序。
 - 手动接手会要求确认，并且可以重新指定来源；覆盖当前 NSCL 同名文件前，会把旧文件备份到 `NSCL\PCL-Takeover-Backup-<时间>\`。
 - 正在运行的 NSCL 会立刻刷新游戏文件夹并结合新设置；部分界面设置与窗口设置需要重启 NSCL 后完全生效。
 
@@ -54,11 +54,12 @@ NSCL 首次启动时，若尚未生成接手标记 `NSCL\PCL-Takeover.ini`，会
 
 ## 主题与界面
 
-- 默认主题“水墨青”：墨色正文 `#333C3D`、低饱和深青主色 `#34767F`、宣纸浅青背景（`#EDF6F8` / `#F4FAFB`），初始资源色阶已同步到 Application.xaml，启动首帧不再闪 PCL 蓝。
+- 默认主题“水墨青”：墨色正文 `#31393A`、低饱和深青主色 `#2A6068`、宣纸浅青背景（`#E8F4F5` / `#F1F8F9`），初始资源色阶已同步到 Application.xaml，启动首帧不再闪 PCL 蓝。
 - 解锁原版锁定的全部预设主题（含玄素黑、滑稽彩、欧皇彩等原隐藏主题）以及“自定义”主题。
 - 自定义主题可以分别调整色调、饱和度、亮度与顶部渐变幅度。
 - 通用主题生成仍沿用原主题函数：同一主题 ID 会驱动文字、按钮、标签、顶栏和背景渐变。
 - “滑稽彩”按 250ms 定时器流动色相；“欧皇彩”每次刷新随机取色。其余主题使用固定配色映射。
+- 顶栏渐变在生成时会按白色标题文字的 WCAG 对比度自动限制亮度（所有色标至少 4.5:1），所以少数浅色主题或自定义高亮设置下的实际顶栏会比色调节点略深。
 
 ## 恢复 Minecraft 下载通道
 
@@ -68,7 +69,7 @@ NSCL 首次启动时，若尚未生成接手标记 `NSCL\PCL-Takeover.ini`，会
 
 ## 更新通道
 
-“设置 → 启动器 → 更新通道”有两个选项：
+“设置 → 其他 → 启动器 → 更新通道”有两个选项：
 
 ### NS Craft Launcher 发行版（默认）
 
@@ -97,6 +98,7 @@ NSCL 首次启动时，若尚未生成接手标记 `NSCL\PCL-Takeover.ini`，会
   - `PCL-Takeover.ini` 标记生成。
 - 自动定位自检会创建真实的官方 PCL 文件、`PCL\` 数据、桌面 `.lnk` 快捷方式，再把 NSCL 复制到独立目录运行并确认：快捷方式解析到正确根目录、自动定位选中该目录、写出 `Imported` 标记并把 `LaunchFolderSelect` 改写为原游戏目录的绝对路径。
 - 新图片资源已注册为 WPF `Resource`：`Images\TitleLogo.png`、`Images\NSCLMark.png`、`Images\NSCLFullLogo.png`；`Images\icon.ico` 与 `Images\Heads\Logo.png` 换成 NSCL 透明图标。
+- 小尺寸图标采用分级方案：`Images\icon.ico` 的 16–40 px 帧使用深墨色圆角底加亮青 N 字标（保留原 Logo 的心电图折线），48 px 及以上帧继续使用完整立方体 Logo；`TitleLogo.png` 与 34 px 的关于页头像也使用小尺寸字标，保证桌面、任务栏和顶栏上都清晰可辨。可用 `python3 branding/build_icons.py` 从透明原图重新生成，源文件为 `branding/nscl-logo.png` 与 `branding/nscl-mark.png`。
 
 ## 兼容标识表
 

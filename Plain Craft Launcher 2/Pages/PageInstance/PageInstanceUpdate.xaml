@@ -42,7 +42,7 @@
 
             <local:MyCard x:Name="CardUpdateLog" Visibility="Collapsed" Margin="0,0,0,15" Title="更新执行日志">
                 <StackPanel Margin="22,36,22,19">
-                    <TextBlock Text="完整日志保存在 PCL\UpdateLogs；这里显示最近的日志。更新阶段切换、文件变更、下载/应用错误和回滚信息都会追加在这里。"
+<TextBlock Text="完整日志保存在 NSCL\UpdateLogs；这里显示最近的日志。更新阶段切换、文件变更、下载/应用错误和回滚信息都会追加在这里。"
                                TextWrapping="Wrap" Foreground="{DynamicResource ColorBrush5}" />
                     <local:MyTextBox x:Name="TextUpdateLog" Margin="0,8,0,0" Height="180" IsReadOnly="True" IsUndoEnabled="False"
                                      AcceptsReturn="True" TextWrapping="NoWrap" MaxLength="0"

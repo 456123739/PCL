@@ -91,8 +91,8 @@
                                               Grid.Column="5" Grid.Row="2" Text="自定义" x:Name="RadioLauncherTheme14" ToolTip="自由调整色调、饱和度、亮度和顶栏渐变" />
                         </Grid>
                         <local:MyCheckBox local:SettingService.Key="UiLauncherLogo" Text="打开启动器时显示 NSCL 图标" Margin="-1,0,0,1" Height="22" />
-                        <local:MyButton x:Name="BtnTakeoverPcl" Text="从原 PCL 接手…" Height="32" MinWidth="140" HorizontalAlignment="Left" Margin="0,8,0,1"
-                                        ToolTip="选择原 PCL 的快捷方式、程序或数据文件夹；也可以直接把快捷方式拖进主窗口。" />
+                        <local:MyButton x:Name="BtnTakeoverPcl" Text="从原 PCL 接手…" Height="32" MinWidth="140" HorizontalAlignment="Left" Margin="0,12,0,1"
+                                        ToolTip="选择原 PCL 的快捷方式或程序；快捷方式、程序、数据文件夹或旧 PCL 根文件夹也都可以直接拖进主窗口。" />
                     </StackPanel>
                 </Grid>
             </local:MyCard>
